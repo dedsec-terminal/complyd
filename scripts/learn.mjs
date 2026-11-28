@@ -52,7 +52,7 @@ const nav = (active) => `<header class="top">
 </header>`;
 
 const foot = `<footer>
-  <span>complyd learn · plain-language guides from beginner to GRC-intern level</span>
+  <span>complyd learn · practical guides to GRC engineering</span>
   <span><a href="/learn/">all topics</a> · <a href="/dashboard/f/community">live fleet</a></span>
 </footer>
 <script src="/fx.js" defer></script>
@@ -72,7 +72,7 @@ ${nav(t.slug)}
   <p class="lead">${esc(t.tagline)}</p>
 
   <div class="levels" aria-label="Reading path">
-    <a href="#basics">01 · basics</a><a href="#why">02 · why it matters</a><a href="#deeper">03 · how it works</a><a href="#terms">04 · key terms</a><a href="#complyd">05 · in complyd</a><a href="#intern">06 · intern level</a>
+    <a href="#basics">01 · basics</a><a href="#why">02 · why it matters</a><a href="#deeper">03 · how it works</a><a href="#terms">04 · key terms</a><a href="#complyd">05 · in complyd</a><a href="#exercise">06 · practice</a>
   </div>
 
   <section class="block" id="basics">
@@ -107,10 +107,9 @@ ${nav(t.slug)}
     <p><a class="btn" href="/dashboard/f/community">open the live fleet</a></p>
   </section>
 
-  <section class="block" id="intern">
-    <div class="label">// level 3 · grc engineering intern</div>
-    <h2>What you should be able to do</h2>
-    ${t.intern}
+  <section class="block" id="exercise">
+    <h2>Put it into practice</h2>
+    ${t.skills}
     <h3>Try it</h3>
     ${t.tryIt}
   </section>
@@ -134,11 +133,11 @@ function indexPage() {
 ${nav("")}
 <main class="learn">
   <h1 class="title left">learn</h1>
-  <p class="lead">Ten concepts behind dependency compliance, each explained from zero to the level expected of a GRC engineering intern. Every page starts simple, goes deeper, then shows the concept live in complyd.</p>
+  <p class="lead">Learn the basics of dependency compliance and see how GRC engineers apply them in Complyd.</p>
   <p class="learn-action"><a class="btn" href="${CONTROL_INDEX}">Browse control guides</a></p>
   <div class="list">
     ${TOPICS.map((t, i) => `<a class="post" href="/learn/${t.slug}/">
-      <div class="meta"><div><span>Topic</span><b>${String(i + 1).padStart(2, "0")}</b></div><div><span>Level</span><b>beginner → intern</b></div></div>
+      <div class="meta"><div><span>Topic</span><b>${String(i + 1).padStart(2, "0")}</b></div></div>
       <div><h3>${esc(t.title)}</h3><p>${esc(t.tagline)}</p><div class="tags">[${esc(t.full.toLowerCase())}]</div></div>
     </a>`).join("\n    ")}
   </div>
@@ -180,7 +179,7 @@ ${nav("controls")}
   <p class="full">${esc(name)}</p>
   <p class="lead">${esc(control.title)}</p>
   <nav class="levels" aria-label="Reading path">
-    <a href="#basics">Basics</a><a href="#practice">Implementation</a><a href="#evidence">Evidence</a><a href="#complyd">In Complyd</a><a href="#intern">Intern exercise</a>
+    <a href="#basics">Basics</a><a href="#practice">Implementation</a><a href="#evidence">Evidence</a><a href="#complyd">In Complyd</a><a href="#exercise">Practice</a>
   </nav>
   <section class="block" id="basics">
     <h2>What it asks for</h2>
@@ -202,8 +201,8 @@ ${nav("controls")}
     ${fedramp ? `<p>For a FedRAMP Rev5 system, check the applicable FedRAMP rules and authorization requirements. See the <a href="/learn/fedramp/">FedRAMP guide</a>.</p>` : ""}
     <p><a class="btn" href="/dashboard/f/community/controls">Explore live controls</a></p>
   </section>
-  <section class="block" id="intern">
-    <h2>Practice as a GRC engineering intern</h2>
+  <section class="block" id="exercise">
+    <h2>Put it into practice</h2>
     <p>${esc(guide.exercise)}</p>
     <details><summary>Example answer</summary><p>${esc(guide.answer)}</p></details>
   </section>
