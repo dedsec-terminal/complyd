@@ -173,7 +173,7 @@ export function checkExceptionRequest(finding, request, policy, now = Date.now()
   if (!types.includes(request.type)) reasons.push(`type must be one of ${types.join(", ")}`);
   if (p.require_justification && String(request.justification || "").trim().length < 20)
     reasons.push("a justification of at least 20 characters is required");
-  const norm = (x) => String(x || "").trim().toLowerCase().replace(/s+/g, " ");
+  const norm = (x) => String(x || "").trim().toLowerCase().replace(/\s+/g, " ");
   if (!norm(request.requested_by) || !norm(request.approved_by)) reasons.push("named requester and approver are required");
   if (p.require_distinct_approver && norm(request.requested_by) && norm(request.requested_by) === norm(request.approved_by))
     reasons.push("approver must be different from the requester (separation of duties)");

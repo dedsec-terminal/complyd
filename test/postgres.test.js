@@ -70,3 +70,22 @@ test("postgres store: full ingest lifecycle", async () => {
   assert.equal(f.status, "resolved");
   assert.equal(f.resolution, "upgraded to 2.0.0");
 });
+
+test("postgres store: patch writes never revert rotations or resurrect machines", async () => {
+  const s = await store();
+  await s.createFleet({ id: "f", slug: "lab", join_code: "old", admin_key_hash: "h-old", last_active: new Date().toISOString() });
+  await s.patchFleet("f", { join_code: "new" }); // admin rotates
+  await s.patchFleet("f", { advisories_synced_at: "2026-01-01" }); // agent upload finishes later
+  const f = await s.getFleet("f");
+  assert.equal(f.join_code, "new");
+  assert.equal(f.admin_key_hash, "h-old");
+  assert.equal(f.advisories_synced_at, "2026-01-01");
+
+  const v = s.forFleet("f");
+  await v.putMachine({ id: "m", token_hash: "tok", label: "a" });
+  assert.equal(await v.patchMachine("m", { last_heartbeat_at: "x", token_hash: "evil" }), true);
+  assert.equal((await s.findMachineByTokenHash("tok")).machine.last_heartbeat_at, "x", "token hash unchanged");
+  await v.deleteMachine("m"); // admin removes it
+  assert.equal(await v.patchMachine("m", { last_heartbeat_at: "y" }), false, "in-flight heartbeat cannot recreate it");
+  assert.equal(await s.findMachineByTokenHash("tok"), null);
+});

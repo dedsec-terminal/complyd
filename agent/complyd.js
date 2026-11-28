@@ -16,7 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseProject, SUPPORTED_MANIFESTS } from "../core/manifests.js";
-import { scanPackages } from "../core/osv.js";
+import { scanPackages, packageKey } from "../core/osv.js";
 import { fetchKev, fetchEpss, applyIntel } from "../core/intel.js";
 import { resolvePolicy, evaluateGate } from "../core/policy.js";
 import { enrichFinding, sortFindings } from "../core/compliance.js";
@@ -60,19 +60,22 @@ export function discoverProjects(roots, { maxDepth = 6 } = {}) {
       return;
     }
     const files = {};
+    const readErrors = [];
     for (const e of entries) {
       if (!e.isFile() || !SUPPORTED_MANIFESTS.includes(e.name)) continue;
       try {
         const full = path.join(dir, e.name);
         if (fs.statSync(full).size <= MAX_FILE) files[e.name] = fs.readFileSync(full, "utf8");
-      } catch {
-        /* unreadable: skip */
+        else readErrors.push(`${e.name}: larger than 20 MB, not scanned`);
+      } catch (err) {
+        readErrors.push(`${e.name}: unreadable (${err.code || err.message})`);
       }
     }
-    if (Object.keys(files).length) {
+    if (Object.keys(files).length || readErrors.length) {
       const parsed = parseProject(files);
-      if (parsed.packages.length || parsed.errors.length) {
-        projects.push({ root: dir, root_id: sha(path.resolve(dir).toLowerCase()).slice(0, 32), name: path.basename(dir), manifests: parsed.manifests, packages: parsed.packages, errors: parsed.errors });
+      const errors = [...readErrors, ...parsed.errors];
+      if (parsed.packages.length || errors.length) {
+        projects.push({ root: dir, root_id: sha(path.resolve(dir).toLowerCase()).slice(0, 32), name: path.basename(dir), manifests: parsed.manifests, packages: parsed.packages, errors });
       }
     }
     if (depth >= maxDepth) return;
@@ -120,13 +123,37 @@ function checkCloud(cloud) {
   }
 }
 
+const MAX_BODY = 700 * 1024; // stay well under the server's 1 MB limit
+
 async function upload(cfg, projects) {
   const payload = projects.map((p) => ({ root_id: p.root_id, name: p.name, manifests: p.manifests, packages: p.packages, errors: p.errors, removed: Boolean(p.removed) }));
-  const results = [];
-  for (let i = 0; i < payload.length; i += 20) {
-    const r = await api(cfg.cloud, cfg.agent_token, "POST", "/agent/inventory", { projects: payload.slice(i, i + 20) });
-    results.push(...r.results);
+  const batches = [];
+  let cur = [];
+  let size = 0;
+  for (const item of payload) {
+    const n = Buffer.byteLength(JSON.stringify(item));
+    if (cur.length && (size + n > MAX_BODY || cur.length >= 20)) {
+      batches.push(cur);
+      cur = [];
+      size = 0;
+    }
+    cur.push(item);
+    size += n;
   }
+  if (cur.length) batches.push(cur);
+  const results = [];
+  const send = async (batch) => {
+    try {
+      results.push(...(await api(cfg.cloud, cfg.agent_token, "POST", "/agent/inventory", { projects: batch })).results);
+    } catch (e) {
+      if (/too large|HTTP 413/i.test(e.message) && batch.length > 1) {
+        const mid = Math.ceil(batch.length / 2);
+        await send(batch.slice(0, mid));
+        await send(batch.slice(mid));
+      } else throw e;
+    }
+  };
+  for (const b of batches) await send(b);
   return results;
 }
 
@@ -154,7 +181,7 @@ async function cmdJoin(args) {
     fleet,
     join_code: args.code || process.env.COMPLYD_JOIN_CODE || undefined,
     label: args.label || undefined,
-    hostname: os.hostname(),
+    hostname: fleet === "community" ? undefined : os.hostname(),
     os: process.platform,
     agent_version: VERSION,
   });
@@ -179,15 +206,30 @@ async function cmdSync(args) {
 
 async function watch(cfg, args) {
   const minutes = Math.max(5, Number(args.interval || 15));
-  let last = new Map(discoverProjects(cfg.roots).map((p) => [p.root_id, sha(JSON.stringify(p.packages))]));
+  const roots = new Map();
+  const snapshot = () => {
+    const projects = discoverProjects(cfg.roots);
+    for (const p of projects) roots.set(p.root_id, p.root);
+    return projects;
+  };
+  let last = new Map(snapshot().map((p) => [p.root_id, sha(JSON.stringify(p.packages))]));
+  let lastFull = Date.now();
+  const FULL_MS = 6 * 3600000; // re-upload everything every 6h so newly disclosed advisories are matched
   console.log(dim(`  watching: heartbeat every minute, rescan every ${minutes} min (Ctrl+C to stop)`));
   setInterval(() => api(cfg.cloud, cfg.agent_token, "POST", "/agent/heartbeat", { agent_version: VERSION }).catch((e) => console.error(yellow(`heartbeat failed: ${e.message}`))), 60000);
   setInterval(async () => {
     try {
-      const projects = discoverProjects(cfg.roots);
+      const projects = snapshot();
       const now = new Map(projects.map((p) => [p.root_id, sha(JSON.stringify(p.packages))]));
-      const changed = projects.filter((p) => last.get(p.root_id) !== now.get(p.root_id) || p.errors.length);
-      for (const id of last.keys()) if (!now.has(id)) changed.push({ root_id: id, name: "removed", manifests: [], packages: [], errors: [], removed: true });
+      const full = Date.now() - lastFull > FULL_MS;
+      const changed = projects.filter((p) => full || last.get(p.root_id) !== now.get(p.root_id) || p.errors.length);
+      if (full) lastFull = Date.now();
+      for (const id of last.keys()) {
+        if (now.has(id)) continue;
+        // Only report removal when the folder itself is gone; a transient read failure is not a fix.
+        if (!fs.existsSync(roots.get(id) || "")) changed.push({ root_id: id, name: "removed", manifests: [], packages: [], errors: [], removed: true });
+        else now.set(id, last.get(id));
+      }
       if (changed.length) {
         await upload(cfg, changed);
         console.log(`${new Date().toISOString()} synced ${changed.length} changed project(s)`);
@@ -237,7 +279,7 @@ async function cmdScan(args) {
   const findings = [];
   for (const p of projects) {
     for (const hit of scan.findings) {
-      const pkg = p.packages.find((k) => k.ecosystem === hit.package.ecosystem && k.name === hit.package.name && k.version === hit.package.version);
+      const pkg = p.packages.find((k) => packageKey(k) === packageKey(hit.package));
       if (!pkg) continue;
       const location = path.relative(target, path.join(p.root, pkg.manifest || p.manifests[0])).replace(/\\/g, "/");
       findings.push({ ...hit, id: `${location}#${pkg.name}@${pkg.version}#${hit.advisory_id}`, status: "open", first_seen: new Date(now).toISOString(), location, package: { ...hit.package, resolved: pkg.resolved, direct: pkg.direct, dev: pkg.dev } });

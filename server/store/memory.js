@@ -27,6 +27,10 @@ export function createMemoryStore() {
     async getFleet(id) { return clone(fleets.get(id)); },
     async getFleetBySlug(slug) { return clone([...fleets.values()].find((f) => f.slug === slug)); },
     async updateFleet(f) { fleets.set(f.id, clone(f)); },
+    async patchFleet(id, patch) {
+      const f = fleets.get(id);
+      if (f) fleets.set(id, { ...f, ...clone(patch), last_active: new Date().toISOString() });
+    },
     async deleteFleet(id) { fleets.delete(id); data.delete(id); },
     async countFleets() { return fleets.size; },
     async staleFleets(beforeIso) { return [...fleets.values()].filter((f) => !f.permanent && f.last_active < beforeIso).map((f) => f.id); },
@@ -44,6 +48,13 @@ export function createMemoryStore() {
         async getMachine(id) { return clone(b.machines.get(id)); },
         async listMachines() { return [...b.machines.values()].map(clone); },
         async putMachine(m) { b.machines.set(m.id, clone({ ...m, fleet_id: fleetId })); },
+        async patchMachine(id, patch) {
+          const m = b.machines.get(id);
+          if (!m) return false;
+          const { token_hash: _t, id: _i, fleet_id: _f, ...safe } = patch;
+          b.machines.set(id, { ...m, ...clone(safe) });
+          return true;
+        },
         async deleteMachine(id) {
           b.machines.delete(id);
           for (const [pid, p] of b.projects) if (p.machine_id === id) b.projects.delete(pid);

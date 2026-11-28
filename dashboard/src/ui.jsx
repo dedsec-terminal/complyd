@@ -50,7 +50,7 @@ export function Parts({ parts, label }) {
 }
 
 export function Copy({ text }) {
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState("");
   return (
     <div className="copy">
       <pre className="code">{text}</pre>
@@ -59,14 +59,15 @@ export function Copy({ text }) {
         onClick={async () => {
           try {
             await navigator.clipboard.writeText(text);
-            setDone(true);
-            setTimeout(() => setDone(false), 1500);
+            setDone("copied");
           } catch {
-            /* clipboard blocked */
+            setDone("copy blocked: select the text");
           }
+          setTimeout(() => setDone(""), 2500);
         }}
+        aria-live="polite"
       >
-        {done ? "copied" : "copy"}
+        {done || "copy"}
       </button>
     </div>
   );

@@ -6,7 +6,7 @@ export default function Reports({ state, slug }) {
   const [verify, setVerify] = useState(null);
   const [err, setErr] = useState("");
   useEffect(() => {
-    get("/reports/public-key").then(setKey).catch(() => {});
+    get("/reports/public-key").then(setKey).catch(() => setKey({ error: true }));
   }, []);
   const day = state.generated_at.slice(0, 10);
   const grab = async (path, name) => {
@@ -51,7 +51,7 @@ export default function Reports({ state, slug }) {
         <div className="card">
           <h2>Signing key</h2>
           <p className="hint">A valid signature proves the pack came from this server unmodified. The findings themselves are self-reported by agents.</p>
-          {key ? <><div className="strong">{key.key_id}</div><pre className="code mt" style={{ fontSize: "0.7rem" }}>{key.pem}</pre></> : <p className="sub">loading…</p>}
+          {!key ? <p className="sub">loading…</p> : key.error ? <p className="sub">signing key unavailable right now; refresh to retry.</p> : <><div className="strong">{key.key_id}</div><pre className="code mt" style={{ fontSize: "0.7rem" }}>{key.pem}</pre></>}
         </div>
       </div>
     </div>

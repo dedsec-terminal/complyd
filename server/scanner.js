@@ -31,7 +31,7 @@ export function osvCache(store, snapshot = null) {
       return (await store.getCache(`q:${k}`)) || snapshot?.queries?.[k] || null;
     },
     async setQuery(k, ids) {
-      await store.setCache(`q:${k}`, ids, 6 * HOUR);
+      if (ids.length) await store.setCache(`q:${k}`, ids, 6 * HOUR); // clean packages are not retained
     },
     async getVuln(id) {
       return (await store.getCache(`v:${id}`)) || snapshot?.vulns?.[id] || null;

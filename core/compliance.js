@@ -82,7 +82,7 @@ export function evaluateChecks(ctx) {
       const stale = machines.filter((m) => now - new Date(m.last_heartbeat_at).getTime() > policy.monitoring.heartbeat_stale_minutes * 60000);
       const ok = machines.length - stale.length;
       const status = stale.length === 0 ? "pass" : ok / machines.length >= 0.75 ? "warn" : "fail";
-      return result(status, `${ok}/${machines.length} enrolled agents reported within ${policy.monitoring.heartbeat_stale_minutes} min.`, { stale: stale.map((m) => m.hostname) });
+      return result(status, `${ok}/${machines.length} enrolled agents reported within ${policy.monitoring.heartbeat_stale_minutes} min.`, { stale: stale.map((m) => m.label || m.hostname) });
     },
     "remediation-timelines"() {
       const overdue = unexcepted.filter((f) => f.sla.state === "overdue");

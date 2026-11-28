@@ -13,6 +13,8 @@ rmSync(pub, { recursive: true, force: true });
 mkdirSync(pub, { recursive: true });
 cpSync(`${root}/landing`, pub, { recursive: true });
 cpSync(`${root}/assets/logo.svg`, `${pub}/logo.svg`);
+const { buildLearn } = await import("./learn.mjs");
+console.log(`learn pages: ${buildLearn(pub)}`);
 
 if (process.env.COMPLYD_SKIP_SNAPSHOT !== "1") {
   try {

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { del, post } from "../api.js";
 import { Copy, Due, Sev, fmtDate, fmtTime } from "../ui.jsx";
@@ -50,11 +50,23 @@ function ExceptionForm({ f, slug, refresh }) {
 function Drawer({ f, state, slug, isAdmin, refresh, onClose }) {
   const project = state.projects.find((p) => p.id === f.project_id);
   const cmd = fixCommand(f);
+  const [actionErr, setActionErr] = useState("");
+  const closeRef = useRef(null);
+  useEffect(() => {
+    const previous = document.activeElement;
+    closeRef.current?.focus();
+    const onKey = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      previous?.focus?.();
+    };
+  }, [onClose]);
   return (
     <>
       <div className="drawer-bg" onClick={onClose} />
-      <aside className="drawer" role="dialog" aria-label={f.display_id}>
-        <button className="btn" style={{ float: "right" }} onClick={onClose}>close</button>
+      <aside className="drawer" role="dialog" aria-modal="true" aria-label={f.display_id}>
+        <button ref={closeRef} className="btn" style={{ float: "right" }} onClick={onClose}>close (esc)</button>
         <div className="chips">
           <Sev value={f.severity} /><span className="badge">{f.priority}</span>
           {f.kev && <span className="badge b-kev">cisa kev</span>}
@@ -94,7 +106,8 @@ function Drawer({ f, state, slug, isAdmin, refresh, onClose }) {
               <dt>approved</dt><dd>{f.exception.approved_by} · {fmtDate(f.exception.approved_at)}</dd>
               <dt>expires</dt><dd>{fmtDate(f.exception.expires_at)}</dd>
             </dl>
-            {isAdmin && !f.demo && <button className="btn" onClick={async () => { await del(`/fleets/${slug}/findings/${f.id}/exception`, { slug }); refresh(); }}>revoke exception</button>}
+            {isAdmin && !f.demo && <button className="btn" onClick={async () => { try { await del(`/fleets/${slug}/findings/${f.id}/exception`, { slug }); refresh(); } catch (e) { setActionErr(e.message); } }}>revoke exception</button>}
+            {actionErr && <div className="err mt">{actionErr}</div>}
           </>
         ) : isAdmin && !f.demo && f.status !== "resolved" ? (
           <ExceptionForm f={f} slug={slug} refresh={refresh} />

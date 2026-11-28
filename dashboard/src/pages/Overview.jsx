@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { Due, Parts, SEV, SEV_SHADE, SLA, Sev, Stat, Status, online } from "../ui.jsx";
+import { Copy, Due, Parts, SEV, SEV_SHADE, SLA, Sev, Stat, Status, online } from "../ui.jsx";
 
 const CTRL = [
   ["pass", "Passing", "var(--s1)"],
@@ -19,8 +19,9 @@ export default function Overview({ state, slug }) {
     return (
       <div className="card">
         <h2>No machines yet</h2>
-        <p className="hint">Run this inside any project folder to add the first one:</p>
-        <Link className="btn solid" to={`/f/${slug}/join`}>get the join command →</Link>
+        <p className="hint">Add the first machine from the Join tab. Fleet admins see the ready-to-run command there.</p>
+        {state.fleet.community && <Copy text="npx github:dedsec-terminal/complyd-agent join community" />}
+        <Link className="btn solid mt" to={`/f/${slug}/join`}>open join tab →</Link>
       </div>
     );
   }
@@ -103,7 +104,7 @@ export default function Overview({ state, slug }) {
               <div key={s}>
                 <div className="label">{s}</div>
                 <div className="v">{state.metrics[s].mttr_days ?? "—"}</div>
-                <div className="sub">{state.metrics[s].resolved} fixed · {state.metrics[s].sla_met_pct ?? "—"}% on time</div>
+                <div className="sub">{state.metrics[s].resolved} fixed{state.metrics[s].sla_met_pct != null ? ` · ${state.metrics[s].sla_met_pct}% on time` : ""}</div>
               </div>
             ))}
           </div>

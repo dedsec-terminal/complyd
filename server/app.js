@@ -43,9 +43,11 @@ const RATE = {
   joinPerIpHour: 10,
   communityJoinPerIpDay: 3,
   inventoryPerMachineHour: 30,
+  heartbeatPerMachineHour: 120,
   authFailuresPerIp15m: 20,
 };
 const INACTIVE_DAYS = 30;
+const COMMUNITY_IDLE_DAYS = 14;
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
 
@@ -131,6 +133,11 @@ function clientIp(req) {
   return (ON_VERCEL && req.get("x-real-ip")) || req.socket?.remoteAddress || "unknown";
 }
 
+// Current failed-credential count for this IP (read-only peek).
+async function authFailures(store, req) {
+  return Number((await store.getCache(`rl:authfail:${clientIp(req)}`)) || 0);
+}
+
 // Database-backed fixed-window limits work across serverless instances.
 async function limited(store, key, windowMs, max) {
   return (await store.hit(`rl:${key}`, windowMs)) > max;
@@ -165,13 +172,12 @@ async function requireFleetAdmin(req, res, next) {
   const c = await ctx();
   const fleet = await fleetBySlug(req, res);
   if (!fleet) return;
+  if ((await authFailures(c.store, req)) >= RATE.authFailuresPerIp15m) return res.status(429).json({ error: "too many failed attempts; retry later" });
   if (isFleetAdmin(req, fleet)) {
     req.fleet = fleet;
     return next();
   }
-  if (await limited(c.store, `authfail:${clientIp(req)}`, 15 * 60000, RATE.authFailuresPerIp15m)) {
-    return res.status(429).json({ error: "too many failed attempts; retry later" });
-  }
+  await c.store.hit(`rl:authfail:${clientIp(req)}`, 15 * 60000);
   return res.status(401).json({ error: "fleet admin key required" });
 }
 
@@ -179,6 +185,7 @@ async function requireAgent(req, res, next) {
   const c = await ctx();
   const token = bearer(req);
   if (!token) return res.status(401).json({ error: "agent token required" });
+  if ((await authFailures(c.store, req)) >= RATE.authFailuresPerIp15m) return res.status(429).json({ error: "too many failed attempts; retry later" });
   const hit = await c.store.findMachineByTokenHash(tokenHash(token));
   if (!hit || hit.machine.revoked) {
     await c.store.hit(`rl:authfail:${clientIp(req)}`, 15 * 60000);
@@ -339,14 +346,14 @@ api.get("/fleets/:slug/admin", requireFleetAdmin, (req, res) => {
 api.post("/fleets/:slug/join-code/rotate", requireFleetAdmin, async (req, res) => {
   const c = await ctx();
   const join_code = secret("cfj", 12);
-  await c.store.updateFleet({ ...req.fleet, join_code, last_active: new Date().toISOString() });
+  await c.store.patchFleet(req.fleet.id, { join_code });
   res.json({ join_code, join_command: joinCommand(req, req.fleet, join_code) });
 });
 
 api.post("/fleets/:slug/admin-key/rotate", requireFleetAdmin, async (req, res) => {
   const c = await ctx();
   const admin_key = secret("cfk");
-  await c.store.updateFleet({ ...req.fleet, admin_key_hash: tokenHash(admin_key), last_active: new Date().toISOString() });
+  await c.store.patchFleet(req.fleet.id, { admin_key_hash: tokenHash(admin_key) });
   res.json({ admin_key });
 });
 
@@ -405,6 +412,7 @@ api.post("/agent/join", async (req, res) => {
   if (ON_VERCEL && !c.store.durable) return res.status(503).json({ error: "this deployment has no database configured" });
   const ip = clientIp(req);
   if (await limited(c.store, `join:ip:${ip}`, HOUR, RATE.joinPerIpHour)) return res.status(429).json({ error: "too many enrollments from your network; try again later" });
+  if ((await authFailures(c.store, req)) >= RATE.authFailuresPerIp15m) return res.status(429).json({ error: "too many failed attempts; retry later" });
   const b = req.body || {};
   const fleet = await c.store.getFleetBySlug(String(b.fleet || "").toLowerCase());
   if (!fleet) return res.status(404).json({ error: "fleet not found" });
@@ -416,7 +424,13 @@ api.post("/agent/join", async (req, res) => {
     return res.status(429).json({ error: "community fleet allows a few machines per network per day; create your own fleet instead" });
   }
   const view = c.store.forFleet(fleet.id);
-  const machines = (await view.listMachines()).filter((m) => !m.demo);
+  let machines = (await view.listMachines()).filter((m) => !m.demo);
+  if (fleet.community) {
+    // Community seats are recycled: machines silent for 14 days are removed.
+    const cutoff = Date.now() - COMMUNITY_IDLE_DAYS * DAY;
+    for (const m of machines.filter((x) => new Date(x.last_heartbeat_at).getTime() < cutoff)) await view.deleteMachine(m.id);
+    machines = machines.filter((x) => new Date(x.last_heartbeat_at).getTime() >= cutoff);
+  }
   const cap = fleet.community ? LIMITS.machinesCommunity : LIMITS.machinesPerFleet;
   if (machines.length >= cap) return res.status(409).json({ error: `this fleet is full (${cap} machines)` });
 
@@ -435,12 +449,16 @@ api.post("/agent/join", async (req, res) => {
     demo: false,
   };
   await view.putMachine(machine);
-  await c.store.updateFleet({ ...fleet, last_active: now });
+  await c.store.patchFleet(fleet.id, {});
   res.status(201).json({ machine_id: machine.id, label, agent_token: token, fleet: publicFleet(fleet), dashboard_url: `${siteUrl(req)}/dashboard/f/${fleet.slug}` });
 });
 
 api.post("/agent/heartbeat", requireAgent, async (req, res) => {
-  await req.view.putMachine({ ...req.machine, last_heartbeat_at: new Date().toISOString(), agent_version: str(req.body?.agent_version, 20) ? req.body.agent_version : req.machine.agent_version });
+  const c = await ctx();
+  if (await limited(c.store, `hb:${req.machine.id}`, HOUR, RATE.heartbeatPerMachineHour)) return res.status(429).json({ error: "heartbeat rate limit" });
+  const ok = await req.view.patchMachine(req.machine.id, { last_heartbeat_at: new Date().toISOString(), ...(str(req.body?.agent_version, 20) ? { agent_version: req.body.agent_version } : {}) });
+  if (!ok) return res.status(401).json({ error: "machine was removed" });
+  await c.store.patchFleet(req.fleet.id, {});
   res.json({ ok: true });
 });
 
@@ -448,10 +466,13 @@ function validateInventory(body) {
   if (!body || !Array.isArray(body.projects)) return "projects[] required";
   if (body.projects.length > LIMITS.projectsPerRequest) return `at most ${LIMITS.projectsPerRequest} projects per request`;
   for (const p of body.projects) {
+    if (!p || typeof p !== "object") return "invalid project entry";
+    if (p.manifests !== undefined && !Array.isArray(p.manifests)) return "project.manifests must be an array";
     if (!str(p.root_id, 128) || !/^[A-Za-z0-9_-]+$/.test(p.root_id)) return "project.root_id required";
     if (!Array.isArray(p.packages) || p.packages.length > LIMITS.packagesPerProject) return `project.packages must be an array of at most ${LIMITS.packagesPerProject}`;
     if (p.errors !== undefined && (!Array.isArray(p.errors) || p.errors.length > 50)) return "project.errors must be an array";
     for (const k of p.packages) {
+      if (!k || typeof k !== "object") return "invalid package entry";
       if (!ECOSYSTEMS.has(k.ecosystem)) return `unsupported ecosystem ${String(k.ecosystem).slice(0, 20)}`;
       if (!str(k.name, 214) || !str(k.version, 64)) return "package name/version invalid";
     }
@@ -469,6 +490,10 @@ api.post("/agent/inventory", requireAgent, async (req, res) => {
   const results = [];
   for (const p of req.body.projects) {
     const pid = projectIdFor(req.machine.id, p.root_id);
+    if (p.removed === true && !existingIds.has(pid)) {
+      results.push({ project_id: pid, status: "ignored" }); // nothing to remove; never create rows
+      continue;
+    }
     if (!existingIds.has(pid) && existingIds.size >= LIMITS.projectsPerFleet) {
       results.push({ project_id: pid, status: "rejected", error: `project limit (${LIMITS.projectsPerFleet}) reached` });
       continue;
@@ -487,11 +512,13 @@ api.post("/agent/inventory", requireAgent, async (req, res) => {
     );
   }
   const now = new Date().toISOString();
-  await req.view.putMachine({ ...req.machine, last_heartbeat_at: now, last_inventory_at: now });
-  const update = { ...req.fleet, last_active: now };
-  const scanned = results.filter((r) => r.status !== "rejected");
-  if (scanned.length && scanned.every((r) => r.status === "complete")) update.advisories_synced_at = now;
-  await c.store.updateFleet(update);
+  // Update-only: if an admin removed the machine while we were scanning, purge what we wrote.
+  if (!(await req.view.patchMachine(req.machine.id, { last_heartbeat_at: now, last_inventory_at: now }))) {
+    await req.view.deleteMachine(req.machine.id);
+    return res.status(401).json({ error: "machine was removed" });
+  }
+  const scanned = results.filter((r) => r.status === "complete" || r.status === "incomplete");
+  await c.store.patchFleet(req.fleet.id, scanned.length && scanned.every((r) => r.status === "complete") ? { advisories_synced_at: now } : {});
   res.json({ ok: true, results, dashboard_url: `${siteUrl(req)}/dashboard/f/${req.fleet.slug}` });
 });
 

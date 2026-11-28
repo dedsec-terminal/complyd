@@ -55,13 +55,13 @@ export default function Home({ create = false }) {
         </div>
       ) : (
         <div className="grid g2">
-          <Link className="card" to="/f/community">
+          <div className="card">
             <div className="label">public · live</div>
             <h2>Community fleet</h2>
             <p className="hint">Real machines that joined with one command, plus a few labelled demo machines. Join from any project folder:</p>
             <pre className="code">npx github:dedsec-terminal/complyd-agent join community</pre>
-            <div className="row mt"><span className="btn solid">view fleet →</span></div>
-          </Link>
+            <div className="row mt"><Link className="btn solid" to="/f/community">view fleet →</Link></div>
+          </div>
           <div className="card" style={create ? { borderColor: "var(--hi)" } : undefined}>
             <div className="label">private · yours</div>
             <h2>Create a fleet</h2>

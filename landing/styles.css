@@ -2,8 +2,8 @@
   --bg: #000000;
   --fg: #f0f0f0;
   --soft: #b0b0b0;
-  --muted: #6e6e6e;
-  --faint: #4a4a4a;
+  --muted: #8f8f8f;
+  --faint: #8a8a8a;
   --border: #333333;
   --hi: #ffffff;
   --panel: rgba(6, 6, 6, 0.86);
@@ -48,14 +48,14 @@ main { position: relative; z-index: 10; max-width: 880px; margin: 0 auto; paddin
 .cmd .p { color: var(--muted); user-select: none; }
 .cmd .d { color: var(--muted); }
 
-.section { margin-top: 110px; }
+.section { margin-top: 110px; scroll-margin-top: 130px; }
 .label { font-size: 0.68rem; color: var(--faint); text-transform: uppercase; letter-spacing: 2px; margin-bottom: 14px; }
 .h { font: 3rem/1 var(--header); color: var(--hi); margin-bottom: 22px; }
 .list { display: flex; flex-direction: column; gap: 22px; }
 .post { display: grid; grid-template-columns: 140px 1fr; gap: 28px; padding: 30px; background: var(--panel); border: 1px solid var(--border); backdrop-filter: blur(5px); transition: border-color 0.2s, background-color 0.2s; color: var(--fg); text-decoration: none; }
 a.post:hover { border-color: var(--hi); background: rgba(15, 15, 15, 0.95); }
 .meta { display: flex; flex-direction: column; gap: 18px; padding-top: 4px; }
-.meta span { display: block; font-size: 0.62rem; color: #555; text-transform: uppercase; letter-spacing: 1px; }
+.meta span { display: block; font-size: 0.62rem; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
 .meta b { display: block; font-weight: 400; font-size: 0.84rem; color: var(--muted); }
 .post h3 { font: 2.2rem/1 var(--header); letter-spacing: 0.5px; margin-bottom: 12px; color: var(--fg); }
 .post p { font-size: 0.9rem; color: var(--soft); }
@@ -83,3 +83,42 @@ footer a { color: var(--muted); }
   footer { padding: 18px 16px; }
 }
 @media (prefers-reduced-motion: reduce) { .fx-life { display: none; } }
+
+/* ---- learn pages ---- */
+.ticker a { color: var(--muted); text-decoration: none; padding: 0 6px; }
+.ticker a:hover { color: var(--hi); }
+.ticker a.on { background: var(--hi); color: var(--bg); font-weight: 600; }
+.learn { padding-top: 20vh; max-width: 900px; }
+.title.left { text-align: left; }
+.crumb { color: var(--muted); font-size: 0.8rem; margin-bottom: 10px; }
+.crumb a { color: var(--muted); }
+.full { color: var(--soft); font-size: 0.95rem; margin-top: 6px; }
+.lead { color: var(--fg); font-size: 1.05rem; margin-top: 14px; max-width: 720px; }
+.levels { display: flex; flex-wrap: wrap; gap: 8px; margin: 30px 0 10px; }
+.levels a { border: 1px dashed var(--border); padding: 4px 10px; font-size: 0.74rem; color: var(--muted); text-decoration: none; text-transform: uppercase; letter-spacing: 0.5px; }
+.levels a:hover { border-color: var(--hi); color: var(--hi); }
+.block { margin-top: 56px; scroll-margin-top: 130px; background: var(--panel); border: 1px solid var(--border); padding: 28px; backdrop-filter: blur(5px); }
+.block h2 { font: 2.4rem/1 var(--header); color: var(--hi); margin-bottom: 16px; }
+.block h3 { font: 1.7rem/1 var(--header); color: var(--fg); margin: 22px 0 10px; }
+.block p, .block li { color: var(--soft); font-size: 0.92rem; margin-bottom: 12px; }
+.block ul { padding-left: 20px; }
+.block li { margin-bottom: 8px; }
+.block em, .block strong { color: var(--hi); font-style: normal; font-weight: 500; }
+.block code { color: var(--fg); background: #0d0d0d; border: 1px solid var(--border); padding: 0 5px; font-size: 0.85em; }
+.block pre { background: #050505; border: 1px solid var(--border); padding: 14px; overflow-x: auto; font-size: 0.82rem; color: var(--fg); margin-bottom: 12px; }
+.block .one { color: var(--fg); font-size: 1rem; border-left: 2px solid var(--hi); padding-left: 14px; }
+.block a { color: var(--fg); }
+.block .btn { color: var(--fg); }
+.terms { display: grid; grid-template-columns: 200px 1fr; gap: 10px 18px; }
+.terms dt { color: var(--hi); font-size: 0.86rem; }
+.terms dd { color: var(--soft); font-size: 0.88rem; }
+.pager { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 56px; }
+.pager .post { grid-template-columns: 1fr; padding: 20px; }
+.pager .label { display: block; margin-bottom: 6px; }
+@media (max-width: 640px) {
+  .learn { padding-top: 32vh; }
+  .block { padding: 18px; }
+  .terms { grid-template-columns: 1fr; gap: 2px; }
+  .terms dd { margin-bottom: 10px; }
+  .pager { grid-template-columns: 1fr; }
+}

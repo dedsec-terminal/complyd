@@ -59,6 +59,11 @@ export async function createPostgresStore(url, { query } = {}) {
     async getFleet(id) { return (await q("select doc from fleets where id = $1", [id]))[0]?.doc || null; },
     async getFleetBySlug(slug) { return (await q("select doc from fleets where slug = $1", [slug]))[0]?.doc || null; },
     async updateFleet(f) { await q("update fleets set doc = $2, last_active = $3 where id = $1", [f.id, JSON.stringify(f), f.last_active]); },
+    // Merge only the given fields so concurrent writers (e.g. a key rotation and an
+    // agent upload) never overwrite each other's changes with a stale snapshot.
+    async patchFleet(id, patch) {
+      await q("update fleets set doc = doc || $2::jsonb, last_active = greatest(last_active, now()) where id = $1", [id, JSON.stringify(patch)]);
+    },
     async deleteFleet(id) { await q("delete from fleets where id = $1", [id]); },
     async countFleets() { return Number((await q("select count(*)::int as n from fleets"))[0].n); },
     async staleFleets(beforeIso) {
@@ -82,6 +87,13 @@ export async function createPostgresStore(url, { query } = {}) {
              on conflict (fleet_id, id) do update set token_hash = excluded.token_hash, doc = excluded.doc`,
             [fleetId, m.id, m.token_hash || null, JSON.stringify(doc)],
           );
+        },
+        // Update-only: never re-creates a machine an admin deleted mid-request, and never
+        // touches its token hash.
+        async patchMachine(id, patch) {
+          const { token_hash: _t, id: _i, fleet_id: _f, ...safe } = patch;
+          const r = await q("update machines set doc = doc || $3::jsonb where fleet_id = $1 and id = $2 returning id", [fleetId, id, JSON.stringify(safe)]);
+          return r.length > 0;
         },
         async deleteMachine(id) {
           await q("delete from findings where fleet_id = $1 and machine_id = $2", [fleetId, id]);
