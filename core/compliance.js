@@ -112,14 +112,26 @@ export function evaluateChecks(ctx) {
     "exceptions-governed"() {
       const ex = findings.filter((f) => f.exception);
       if (!ex.length) return result("pass", "No exceptions recorded.");
+      const norm = (x) => String(x || "").trim().toLowerCase();
+      const maxMs = policy.exceptions.max_days * DAY + HOUR;
       const bad = ex.filter((f) => {
+        if (f.status === "resolved") return false;
         const e = f.exception;
-        const expired = e.expires_at && new Date(e.expires_at).getTime() < now;
-        return !e.justification || !e.approved_by || e.approved_by === e.requested_by || (expired && f.status !== "resolved");
+        const expires = e.expires_at ? new Date(e.expires_at).getTime() : NaN;
+        const approved = e.approved_at ? new Date(e.approved_at).getTime() : NaN;
+        return (
+          String(e.justification || "").trim().length < 20 ||
+          !norm(e.approved_by) ||
+          norm(e.approved_by) === norm(e.requested_by) ||
+          !Number.isFinite(expires) ||
+          expires < now ||
+          (Number.isFinite(approved) && expires - approved > maxMs) ||
+          (e.type !== "false_positive" && ((f.kev && policy.exceptions.blocked_for_kev) || (f.malicious && policy.exceptions.blocked_for_malicious)))
+        );
       });
       return bad.length
-        ? result("fail", `${bad.length} of ${ex.length} exceptions are expired or lack justification/independent approval.`, { findings: bad.map((f) => f.id) })
-        : result("pass", `${ex.length} exceptions recorded, all justified, independently approved and unexpired.`);
+        ? result("fail", `${bad.length} of ${ex.length} exceptions are expired, exceed policy limits, cover KEV/malicious findings, or lack justification/independent approval.`, { findings: bad.map((f) => f.id) })
+        : result("pass", `${ex.length} exceptions recorded: all justified, independently approved, within the ${policy.exceptions.max_days}-day limit and unexpired.`);
     },
     "poam-complete"() {
       const missing = open.filter((f) => !f.first_seen || !f.sla?.due_at);

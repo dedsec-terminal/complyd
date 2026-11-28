@@ -50,7 +50,9 @@ async function createContext() {
     store = createMemoryStore();
   }
   await store.init();
-  const demoEnabled = ENV.COMPLYD_DEMO !== "off";
+  // The simulated fleet is seeded only into the ephemeral store unless explicitly
+  // requested, so demo records never mix with real evidence in a durable database.
+  const demoEnabled = store.durable ? ENV.COMPLYD_DEMO === "on" : ENV.COMPLYD_DEMO !== "off";
   if (demoEnabled && !(await store.getMeta("demo_seeded_at"))) await seedDemo(store, snapshot);
   return {
     store,
@@ -80,15 +82,26 @@ function safeEqual(a, b) {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
+// Best-effort, per-instance throttle for failed credentials. On Vercel the client IP
+// comes from the platform-set x-real-ip header; elsewhere from the socket (proxy
+// headers are not trusted, so clients cannot rotate a spoofed X-Forwarded-For).
 const failures = new Map();
-function rateLimited(ip) {
+const WINDOW = 15 * 60000;
+function clientIp(req) {
+  return (ON_VERCEL && req.get("x-real-ip")) || req.socket?.remoteAddress || "unknown";
+}
+function rateLimited(req) {
   const now = Date.now();
-  const list = (failures.get(ip) || []).filter((t) => now - t < 15 * 60000);
-  failures.set(ip, list);
+  const ip = clientIp(req);
+  const list = (failures.get(ip) || []).filter((t) => now - t < WINDOW);
+  if (list.length) failures.set(ip, list);
+  else failures.delete(ip);
   return list.length >= 10;
 }
-function noteFailure(ip) {
-  failures.set(ip, [...(failures.get(ip) || []), Date.now()]);
+function noteFailure(req) {
+  const ip = clientIp(req);
+  failures.set(ip, [...(failures.get(ip) || []), Date.now()].slice(-20));
+  if (failures.size > 5000) failures.delete(failures.keys().next().value);
 }
 
 function isAdmin(req) {
@@ -103,24 +116,29 @@ function canSeeReal(req) {
 }
 
 function requireAdmin(req, res, next) {
-  if (rateLimited(req.ip)) return res.status(429).json({ error: "too many failed attempts; retry later" });
   if (!ENV.ADMIN_TOKEN) {
     if (ON_VERCEL) return res.status(403).json({ error: "this deployment is read-only: set ADMIN_TOKEN to enable changes" });
     req.actorKind = "local";
     return next();
   }
   if (!isAdmin(req)) {
-    noteFailure(req.ip);
+    if (rateLimited(req)) return res.status(429).json({ error: "too many failed attempts; retry later" });
+    noteFailure(req);
     return res.status(401).json({ error: "admin token required" });
   }
   req.actorKind = "admin";
   next();
 }
 
+// Fail closed: a hosted deployment accepts writes only with durable storage AND an
+// admin token configured (the same condition systemInfo reports as read_only=false).
 async function requireWritableStore(req, res, next) {
   const { store } = await ctx();
-  if (!store.durable && ON_VERCEL) {
+  if (ON_VERCEL && !store.durable) {
     return res.status(503).json({ error: "durable storage required: set MONGODB_URI to ingest real data (the public demo is read-only)" });
+  }
+  if (ON_VERCEL && !ENV.ADMIN_TOKEN) {
+    return res.status(403).json({ error: "this deployment is read-only: set ADMIN_TOKEN to enable ingestion" });
   }
   next();
 }
@@ -128,11 +146,11 @@ async function requireWritableStore(req, res, next) {
 async function requireAgent(req, res, next) {
   const token = bearer(req);
   if (!token) return res.status(401).json({ error: "agent token required" });
-  if (rateLimited(req.ip)) return res.status(429).json({ error: "too many failed attempts" });
+  if (rateLimited(req)) return res.status(429).json({ error: "too many failed attempts" });
   const { store } = await ctx();
   const machine = await store.findMachineByTokenHash(tokenHash(token));
   if (!machine || machine.revoked) {
-    noteFailure(req.ip);
+    noteFailure(req);
     return res.status(401).json({ error: "unknown or revoked agent token" });
   }
   req.machine = machine;
@@ -149,6 +167,7 @@ function validateInventory(body) {
   for (const p of body.projects) {
     if (!str(p.root, LIMITS.root)) return "project.root required";
     if (!Array.isArray(p.packages) || p.packages.length > LIMITS.packages) return `project.packages must be an array of at most ${LIMITS.packages}`;
+    if (p.errors !== undefined && (!Array.isArray(p.errors) || p.errors.length > 50)) return "project.errors must be an array";
     for (const k of p.packages) {
       if (!ECOSYSTEMS.has(k.ecosystem)) return `unsupported ecosystem ${String(k.ecosystem).slice(0, 20)}`;
       if (!str(k.name, LIMITS.name) || !str(k.version, LIMITS.version)) return "package name/version invalid";
@@ -173,7 +192,7 @@ async function buildState(req) {
 
   const machines = (await store.listMachines()).filter((m) => !m.revoked && visible(m)).map((m) => sanitizeMachine(m, now));
   const machineIds = new Set(machines.map((m) => m.id));
-  const projects = (await store.listProjects()).filter((p) => machineIds.has(p.machine_id));
+  const projects = (await store.listProjects()).filter((p) => machineIds.has(p.machine_id) && !p.removed);
   const projectIds = new Set(projects.map((p) => p.id));
   const raw = (await store.listFindings()).filter((f) => projectIds.has(f.project_id));
   const cves = [...new Set(raw.flatMap((f) => f.cves || []))];
@@ -220,6 +239,7 @@ async function systemInfo(req) {
     durable: c.store.durable,
     demo: c.demoEnabled,
     read_only: ON_VERCEL && (!ENV.ADMIN_TOKEN || !c.store.durable),
+    advisory_source: c.store.durable || !c.demoEnabled ? "live OSV / KEV / EPSS" : "OSV / KEV / EPSS snapshot taken at deploy time",
     admin_configured: Boolean(ENV.ADMIN_TOKEN),
     admin: isAdmin(req),
     enrollment_token_required: Boolean(ENV.ENROLLMENT_TOKEN),
@@ -233,7 +253,7 @@ async function systemInfo(req) {
 
 export const app = express();
 app.disable("x-powered-by");
-app.set("trust proxy", true);
+app.set("trust proxy", false);
 app.use(express.json({ limit: "2mb" }));
 app.use((req, res, next) => {
   res.set("Cache-Control", "no-store");
@@ -285,11 +305,14 @@ api.get("/policy", async (_req, res) => {
 // ----- agent endpoints -----
 
 api.post("/agent/enroll", requireWritableStore, async (req, res) => {
-  const ip = req.ip;
-  if (rateLimited(ip)) return res.status(429).json({ error: "too many failed attempts" });
+  const ip = clientIp(req);
+  if (rateLimited(req)) return res.status(429).json({ error: "too many failed attempts" });
   const b = req.body || {};
+  const { store: target } = await ctx();
+  // Open enrollment is only allowed into the local, ephemeral store.
+  if (target.durable && !ENV.ENROLLMENT_TOKEN) return res.status(403).json({ error: "enrollment disabled: set ENROLLMENT_TOKEN on a durable deployment" });
   if (ENV.ENROLLMENT_TOKEN && !safeEqual(b.enrollment_token || "", ENV.ENROLLMENT_TOKEN)) {
-    noteFailure(ip);
+    noteFailure(req);
     return res.status(401).json({ error: "invalid enrollment token" });
   }
   if (!str(b.hostname, 255) || !str(b.os || "unknown", 32)) return res.status(400).json({ error: "hostname and os required" });
@@ -326,7 +349,7 @@ api.post("/agent/inventory", requireWritableStore, requireAgent, async (req, res
   const err = validateInventory(req.body);
   if (err) return res.status(400).json({ error: err });
   const c = await ctx();
-  const cache = osvCache(c.store, c.snapshot);
+  const cache = osvCache(c.store, null); // real assets never use the trimmed demo snapshot
   const results = [];
   for (const p of req.body.projects) {
     const packages = p.packages.map((k) => ({
@@ -338,9 +361,16 @@ api.post("/agent/inventory", requireWritableStore, requireAgent, async (req, res
       dev: Boolean(k.dev),
       manifest: str(k.manifest, 64) ? k.manifest : null,
     }));
-    results.push(await ingestProject(c.store, { machine: req.machine, project: { root: p.root, name: str(p.name, 200) ? p.name : undefined, manifests: (p.manifests || []).slice(0, 20) }, packages, cache }));
+    results.push(await ingestProject(c.store, {
+      machine: req.machine,
+      project: { root: p.root, name: str(p.name, 200) ? p.name : undefined, manifests: (p.manifests || []).slice(0, 20) },
+      packages,
+      cache,
+      client_errors: (p.errors || []).map(String),
+      removed: p.removed === true && packages.length === 0,
+    }));
   }
-  await c.store.setMeta("advisories_synced_at", new Date().toISOString());
+  if (results.every((r) => r.status === "complete")) await c.store.setMeta("advisories_synced_at", new Date().toISOString());
   await c.store.putMachine({ ...req.machine, last_heartbeat_at: new Date().toISOString(), last_inventory_at: new Date().toISOString() });
   res.json({ ok: true, results });
 });
@@ -355,8 +385,8 @@ api.post("/findings/:id/exception", requireAdmin, requireWritableStore, async (r
   const request = {
     type: b.type,
     justification: String(b.justification || "").slice(0, 2000),
-    requested_by: String(b.requested_by || "").slice(0, 120),
-    approved_by: String(b.approved_by || "").slice(0, 120),
+    requested_by: String(b.requested_by || "").trim().slice(0, 120),
+    approved_by: String(b.approved_by || "").trim().slice(0, 120),
     days: Number(b.days),
   };
   const enriched = applyIntel([f], await loadIntel(c.store, c.snapshot, f.cves || []))[0];
@@ -391,7 +421,8 @@ api.delete("/machines/:id", requireAdmin, requireWritableStore, async (req, res)
   const c = await ctx();
   const m = await c.store.getMachine(req.params.id);
   if (!m || m.demo) return res.status(404).json({ error: "machine not found" });
-  await c.store.deleteMachine(m.id);
+  // Soft revoke: the token stops working; history and findings are retained as evidence.
+  await c.store.putMachine({ ...m, revoked: true, revoked_at: new Date().toISOString(), token_hash: null });
   await recordAudit(c.store, { actor: "admin", action: "agent.revoked", target: m.id, detail: { hostname: m.hostname } });
   res.json({ ok: true });
 });
@@ -402,12 +433,13 @@ api.post("/advisories/sync", requireAdmin, requireWritableStore, async (_req, re
   const cache = { ...osvCache(c.store, null), getQuery: async () => null, getVuln: async () => null };
   const results = [];
   for (const m of machines) {
-    for (const p of await c.store.listProjects({ machine_id: m.id })) {
+    for (const p of (await c.store.listProjects({ machine_id: m.id })).filter((x) => !x.removed)) {
       const packages = await c.store.listPackages({ project_id: p.id });
+      if (!packages.length) continue; // nothing to re-evaluate; never treated as removal
       results.push(await ingestProject(c.store, { machine: m, project: p, packages, cache, actor: "system:advisory-sync" }));
     }
   }
-  await c.store.setMeta("advisories_synced_at", new Date().toISOString());
+  if (results.every((r) => r.status === "complete")) await c.store.setMeta("advisories_synced_at", new Date().toISOString());
   res.json({ ok: true, rescanned: results.length, results });
 });
 
@@ -469,6 +501,7 @@ api.get("/reports/evidence.json", async (req, res) => {
       machines: state.machines.length,
       projects: state.projects.length,
       demo_data: state.machines.some((m) => m.demo),
+      visibility: canSeeReal(req) ? "all assets" : "demo assets only (real assets require admin)",
       note: "Automated evidence for the technical slices of the listed controls. It does not by itself demonstrate compliance.",
     },
     policy: { id: c.policy.id, sha256: sha256(JSON.stringify(c.policy)), timelines: c.policy.timelines, kev: c.policy.kev },

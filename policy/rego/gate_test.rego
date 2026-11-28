@@ -48,3 +48,11 @@ test_parity_detects_disagreement if {
 	not gate.parity with input as {"scan": {"status": "complete"}, "findings": [finding("critical", null, false)], "gate": {"pass": true}}
 		with data.complyd.policy as pol
 }
+
+test_overdue_denied if {
+	f := object.union(finding("medium", null, false), {"sla_state": "overdue"})
+	r := gate.deny with input as {"scan": {"status": "complete"}, "findings": [f]}
+		with data.complyd.policy as object.union(pol, {"gate": object.union(pol.gate, {"fail_on_overdue": true})})
+	some v in r
+	v.rule == "overdue"
+}

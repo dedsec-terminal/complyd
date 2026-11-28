@@ -27,7 +27,7 @@ deny contains v if {
 	some r in resources
 	r.type == "aws_s3_bucket_public_access_block"
 	some setting in ["block_public_acls", "block_public_policy", "ignore_public_acls", "restrict_public_buckets"]
-	r.change.after[setting] != true
+	not r.change.after[setting] == true
 	v := violation(r, "TF-S3-PUBLIC", ["AC-3", "SC-7"], sprintf("public access block setting %s is not enabled", [setting]))
 }
 

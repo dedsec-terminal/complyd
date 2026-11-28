@@ -56,7 +56,7 @@ export function toPoamCsv(findings, { assets = {}, now = new Date().toISOString(
       : `No fixed version published. Track vendor advisory; evaluate removal, replacement or compensating controls.`;
     const due = day(f.sla?.due_at);
     rows.push([
-      `V-${String(i + 1).padStart(4, "0")}`,
+      `V-${String(f.id).replace(/^f_/, "").slice(0, 12)}`,
       (f.controls?.["nist-800-53"] || []).join(", "),
       f.summary || f.display_id,
       `${f.package.ecosystem} package ${f.package.name}@${f.package.version}${f.package.resolved === false ? " (declared range, unresolved)" : ""} in ${asset.project || f.project_id} is affected by ${f.ids.join(" / ")}.${f.cvss_score != null ? ` CVSS ${f.cvss_score}.` : ""}`,

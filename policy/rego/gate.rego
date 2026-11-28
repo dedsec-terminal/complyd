@@ -42,6 +42,13 @@ deny contains v if {
 	v := {"rule": "malicious_package", "finding": f.id, "message": sprintf("%s in %s@%s: known malicious package", [f.display_id, f.package.name, f.package.version])}
 }
 
+deny contains v if {
+	policy.gate.fail_on_overdue
+	some f in counted
+	f.sla_state == "overdue"
+	v := {"rule": "overdue", "finding": f.id, "message": sprintf("%s in %s@%s: past remediation due date", [f.display_id, f.package.name, f.package.version])}
+}
+
 default allow := false
 
 allow if count(deny) == 0

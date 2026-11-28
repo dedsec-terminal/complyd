@@ -147,6 +147,7 @@ function gitCommit(cwd) {
 
 async function cmdScan(args) {
   const target = path.resolve(args._[1] || ".");
+  if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) throw new Error(`scan target is not a directory: ${target}`);
   const policy = loadPolicy(args.policy);
   const now = Date.now();
   const projects = discoverProjects([target]);
@@ -156,13 +157,16 @@ async function cmdScan(args) {
   const scan = await scanPackages(all, {});
   let kevMeta = null;
   let intel = { kev: {}, epss: {} };
-  if (args.kev !== "false" && !args["no-intel"]) {
+  const intelErrors = [];
+  if (!args["no-intel"]) {
     try {
       const catalog = await fetchKev();
       intel.kev = catalog.entries;
       kevMeta = { catalog_version: catalog.catalog_version, released: catalog.released };
     } catch (e) {
-      console.error(yellow(`warning: ${e.message}`));
+      // The KEV rule cannot be evaluated without the catalog: fail closed, not open.
+      if (policy.gate.fail_on_kev) intelErrors.push(e.message);
+      else console.error(yellow(`warning: ${e.message}`));
     }
     try {
       intel.epss = await fetchEpss(scan.findings.flatMap((f) => f.cves));
@@ -180,7 +184,7 @@ async function cmdScan(args) {
       const rel = path.relative(target, path.join(p.root, pkg.manifest || p.manifests[0])).replace(/\\/g, "/");
       findings.push({
         ...hit,
-        id: `${rel}#${hit.package.name}#${hit.advisory_id}`,
+        id: `${rel}#${hit.package.name}@${hit.package.version}#${hit.advisory_id}`,
         status: "open",
         first_seen: new Date(now).toISOString(),
         project: path.relative(target, p.root).replace(/\\/g, "/") || ".",
@@ -190,8 +194,15 @@ async function cmdScan(args) {
     }
   }
   const enriched = sortFindings(applyIntel(findings, intel).map((f) => enrichFinding(f, policy, now)));
+  const scanErrors = [...scan.errors, ...intelErrors, ...projects.flatMap((p) => p.errors)];
+  const incomplete = scanErrors.length > 0;
   const gate = evaluateGate(enriched, policy, now);
-  const incomplete = scan.errors.length > 0 || projects.some((p) => p.errors.length);
+  // An incomplete scan is a gate failure in the report too, so the JSON evidence, the
+  // exit code and the OPA decision all agree.
+  if (incomplete) {
+    gate.violations.unshift({ rule: "scan_incomplete", message: "scan incomplete: failing closed" });
+    gate.pass = false;
+  }
 
   const report = {
     schema: "complyd.scan/v1",
@@ -204,7 +215,7 @@ async function cmdScan(args) {
       advisories: { source: "OSV.dev", queried_at: scan.advisories_snapshot_at, kev_catalog: kevMeta },
       manifests: projects.flatMap((p) => Object.entries(p.digests).map(([n, d]) => ({ path: path.relative(target, path.join(p.root, n)).replace(/\\/g, "/"), sha256: d }))),
     },
-    scan: { status: incomplete ? "incomplete" : "complete", projects: projects.length, packages: all.length, errors: [...scan.errors, ...projects.flatMap((p) => p.errors)] },
+    scan: { status: incomplete ? "incomplete" : "complete", projects: projects.length, packages: all.length, errors: scanErrors },
     policy,
     gate: {
       ...gate,
@@ -212,6 +223,7 @@ async function cmdScan(args) {
         severity: `Policy blocks open findings at: ${policy.gate.fail_on_severity.join(", ")}.`,
         kev: "Known-exploited vulnerabilities (CISA KEV) are actively exploited and must not ship.",
         malicious_package: "Known-malicious packages indicate supply-chain compromise.",
+        scan_incomplete: "Advisory lookups, the KEV catalog or manifest parsing failed; an unverified scan cannot pass.",
         overdue: "Findings past their remediation timeline breach policy.",
       },
     },
@@ -233,7 +245,9 @@ async function cmdScan(args) {
       project: f.project,
       location: f.location,
       fixed_version: f.fixed_version,
+      first_seen: f.first_seen,
       due_at: f.sla.due_at,
+      sla_state: f.sla.state,
       controls: f.controls,
       url: f.url,
     })),
@@ -307,6 +321,11 @@ function readConfig() {
 function writeConfig(cfg) {
   fs.mkdirSync(HOME, { recursive: true });
   fs.writeFileSync(CONFIG, JSON.stringify(cfg, null, 2), { mode: 0o600 });
+  try {
+    fs.chmodSync(CONFIG, 0o600); // enforce even if the file already existed
+  } catch {
+    /* not supported on this platform */
+  }
 }
 
 function writeState(patch) {
@@ -337,6 +356,10 @@ async function cmdSetup(args) {
   try {
     const existing = readConfig() || {};
     const cloud = String(args.cloud || (await ask("complyd cloud URL", existing.cloud || "http://127.0.0.1:8787"))).replace(/\/$/, "");
+    const u = new URL(cloud);
+    if (u.protocol !== "https:" && !["127.0.0.1", "localhost", "::1"].includes(u.hostname)) {
+      throw new Error("refusing to send an agent token over plain HTTP to a remote host; use https://");
+    }
     const defaults = [path.join(os.homedir(), "projects"), path.join(os.homedir(), "src"), path.join(os.homedir(), "source")].filter((d) => fs.existsSync(d));
     const rootsIn = args.roots || (await ask("Folders to monitor (separate with ;)", (existing.roots || defaults).join(";") || process.cwd()));
     const roots = String(rootsIn).split(";").map((r) => path.resolve(r.trim())).filter(Boolean);
@@ -353,7 +376,7 @@ async function cmdSetup(args) {
 }
 
 async function sendInventory(cfg, projects) {
-  const payload = projects.map((p) => ({ root: p.root, name: p.name, manifests: p.manifests, packages: p.packages }));
+  const payload = projects.map((p) => ({ root: p.root, name: p.name, manifests: p.manifests, packages: p.packages, errors: p.errors || [], removed: Boolean(p.removed) }));
   for (let i = 0; i < payload.length; i += 25) await api(cfg, "POST", "/agent/inventory", { projects: payload.slice(i, i + 25) });
 }
 
@@ -374,17 +397,29 @@ async function cmdStart(args) {
     }
   };
   let running = false;
+  let lastFull = 0;
+  const FULL_RESEND_MS = 12 * 3600000; // keep inventory fresh server-side even if unchanged
   const inventory = async (reason) => {
     if (running) return;
     running = true;
     try {
       const projects = discoverProjects(cfg.roots);
+      const full = Date.now() - lastFull > FULL_RESEND_MS;
       const changed = projects.filter((p) => {
-        const h = sha256(JSON.stringify(p.packages));
-        if (sent.get(p.root) === h) return false;
+        const h = sha256(JSON.stringify([p.packages, p.errors]));
+        if (!full && sent.get(p.root) === h && !p.errors.length) return false;
         sent.set(p.root, h);
         return true;
       });
+      // Projects that disappeared from the monitored folders are reported as removed.
+      const present = new Set(projects.map((p) => p.root));
+      for (const root of [...sent.keys()]) {
+        if (!present.has(root)) {
+          changed.push({ root, name: path.basename(root), manifests: [], packages: [], errors: [], removed: true });
+          sent.delete(root);
+        }
+      }
+      if (full) lastFull = Date.now();
       if (changed.length) {
         await sendInventory(cfg, changed);
         console.log(`${new Date().toISOString()} ${reason}: sent ${changed.length}/${projects.length} project inventories`);

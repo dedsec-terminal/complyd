@@ -57,6 +57,10 @@ export async function ingestProject(store, input) {
   } catch (e) {
     scan = { findings: [], errors: [e.message], scanned: 0 };
   }
+  // Errors reported by the agent (e.g. an unparseable lockfile) make the scan incomplete:
+  // an empty package list from a corrupt manifest must never close findings.
+  const clientErrors = (input.client_errors || []).map((e) => `agent: ${String(e).slice(0, 200)}`);
+  scan.errors = [...clientErrors, ...scan.errors];
   const complete = scan.errors.length === 0;
 
   const project = {
@@ -73,6 +77,7 @@ export async function ingestProject(store, input) {
     last_scan_at: now,
     last_scan_status: complete ? "complete" : "incomplete",
     last_scan_errors: scan.errors.slice(0, 5),
+    removed: Boolean(input.removed),
     demo: Boolean(machine.demo),
     owner: machine.owner || prev?.owner || null,
   };
@@ -86,11 +91,34 @@ export async function ingestProject(store, input) {
   let resolved = 0;
   const actor = input.actor || `agent:${machine.hostname}`;
 
+  // Several installed versions of one package can match the same advisory: they are one
+  // finding (identity excludes version) that lists every affected version.
+  const grouped = new Map();
   for (const hit of scan.findings) {
+    const key = findingIdFor(projectId, hit);
+    const g = grouped.get(key);
+    if (!g) grouped.set(key, { ...hit, versions: [hit.package.version] });
+    else g.versions.push(hit.package.version);
+  }
+
+  // Alias-stable identity: if an advisory gains a preferred alias (e.g. a GHSA is
+  // published for a PYSEC entry), reuse the existing finding whose IDs overlap so the
+  // original discovery date - and the SLA clock - carry over.
+  const findExisting = (hit, key) => {
+    if (existing.has(key)) return existing.get(key);
+    const ids = new Set(hit.ids);
+    return [...existing.values()].find(
+      (f) => !seen.has(f.id) && f.package.ecosystem === hit.package.ecosystem &&
+        normalizePackageName(f.package.ecosystem, f.package.name) === normalizePackageName(hit.package.ecosystem, hit.package.name) &&
+        (f.ids || []).some((x) => ids.has(x)),
+    );
+  };
+
+  for (const [key, hit] of grouped) {
     const pkg = packages.find((p) => p.ecosystem === hit.package.ecosystem && p.name === hit.package.name && p.version === hit.package.version) || hit.package;
-    const id = findingIdFor(projectId, hit);
+    const prior = findExisting(hit, key);
+    const id = prior?.id || key;
     seen.add(id);
-    const prior = existing.get(id);
     const finding = {
       ...(prior || {}),
       ...hit,
@@ -98,10 +126,12 @@ export async function ingestProject(store, input) {
       project_id: projectId,
       machine_id: machine.id,
       package: { ecosystem: pkg.ecosystem, name: pkg.name, version: pkg.version, resolved: pkg.resolved !== false, direct: Boolean(pkg.direct), dev: Boolean(pkg.dev), manifest: pkg.manifest || null },
+      affected_versions: [...new Set(hit.versions)],
       first_seen: prior?.first_seen || now,
       last_seen: now,
       demo: Boolean(machine.demo),
     };
+    delete finding.versions;
     if (!prior) {
       finding.status = "open";
       opened += 1;
@@ -110,6 +140,10 @@ export async function ingestProject(store, input) {
       finding.status = "open";
       delete finding.resolved_at;
       delete finding.resolution;
+      delete finding.closure_evidence;
+      // An exception approved for the earlier occurrence does not carry over.
+      if (finding.exception) finding.previous_exception = finding.exception;
+      delete finding.exception;
       reopened += 1;
       await recordAudit(store, { at: now, actor, action: "finding.reopened", target: id, detail: { advisory: hit.display_id, original_discovery: prior.first_seen } });
     }
@@ -124,7 +158,7 @@ export async function ingestProject(store, input) {
         ...f,
         status: "resolved",
         resolved_at: now,
-        resolution: current ? `upgraded to ${current.version}` : "package removed",
+        resolution: input.removed ? "project removed from monitored folders" : current ? `upgraded to ${current.version}` : "package removed",
         closure_evidence: { scan_at: now, snapshot_hash: snapshotHash, scan_status: "complete" },
       };
       await store.putFinding(closed);

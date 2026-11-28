@@ -53,11 +53,17 @@ deny contains v if {
 deny contains v if {
 	some c in input.components
 	c.logging.enabled
-	c.logging.retention_days < data_min_retention
-	v := violation("DES-RETENTION", ["AU-11"], c.name, sprintf("log retention %d days is below the %d-day minimum", [c.logging.retention_days, data_min_retention]))
+	not retention_ok(c)
+	v := violation("DES-RETENTION", ["AU-11"], c.name, sprintf("log retention %v is missing or below the %d-day minimum", [object.get(c.logging, "retention_days", "unset"), data_min_retention]))
 }
 
 default data_min_retention := 90
+
+# A missing or non-numeric retention value is treated as non-compliant.
+retention_ok(c) if {
+	is_number(c.logging.retention_days)
+	c.logging.retention_days >= data_min_retention
+}
 
 deny contains v if {
 	some c in input.components

@@ -39,3 +39,10 @@ test_short_retention_denied if {
 	some v in r
 	v.rule == "DES-RETENTION"
 }
+
+test_missing_retention_denied if {
+	bad := json.patch(good, [{"op": "remove", "path": "/components/0/logging/retention_days"}])
+	r := design.deny with input as bad
+	some v in r
+	v.rule == "DES-RETENTION"
+}

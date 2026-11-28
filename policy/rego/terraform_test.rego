@@ -36,3 +36,9 @@ test_scoped_iam_allowed if {
 test_deletes_ignored if {
 	terraform.allow with input as {"resource_changes": [{"address": "aws_ebs_volume.old", "type": "aws_ebs_volume", "change": {"actions": ["delete"], "after": null}}]}
 }
+
+test_omitted_public_access_setting_denied if {
+	r := terraform.deny with input as {"resource_changes": [rc("aws_s3_bucket_public_access_block", {"block_public_acls": true, "ignore_public_acls": true, "restrict_public_buckets": true})]}
+	some v in r
+	v.rule == "TF-S3-PUBLIC"
+}

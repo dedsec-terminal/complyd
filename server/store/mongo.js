@@ -50,11 +50,20 @@ export async function createMongoStore(uri, dbName = "complyd") {
     async getProject(id) { return strip(await c("projects").findOne({ id })); },
     async putProject(p) { await c("projects").replaceOne({ id: p.id }, p, { upsert: true }); },
 
+    // Insert the new generation first, then retire the old one. A concurrent reader never
+    // sees an empty inventory (it may briefly see both generations; reads use the newest).
     async setPackages(projectId, list) {
-      await c("packages").deleteMany({ project_id: projectId });
-      if (list.length) await c("packages").insertMany(list.map((p) => ({ ...p, project_id: projectId })));
+      const gen = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      if (list.length) await c("packages").insertMany(list.map((p) => ({ ...p, project_id: projectId, gen })));
+      await c("packages").deleteMany({ project_id: projectId, gen: { $ne: gen } });
+      await c("meta").replaceOne({ key: `pkg-gen:${projectId}` }, { key: `pkg-gen:${projectId}`, value: gen }, { upsert: true });
     },
-    async listPackages(filter = {}) { return (await c("packages").find(filter.project_id ? { project_id: filter.project_id } : {}).toArray()).map(strip); },
+    async listPackages(filter = {}) {
+      const rows = (await c("packages").find(filter.project_id ? { project_id: filter.project_id } : {}).toArray()).map(strip);
+      const newest = new Map();
+      for (const r of rows) if (!newest.has(r.project_id) || r.gen > newest.get(r.project_id)) newest.set(r.project_id, r.gen);
+      return rows.filter((r) => r.gen === newest.get(r.project_id)).map(({ gen: _g, ...rest }) => rest);
+    },
 
     async listFindings(filter = {}) {
       const q = {};

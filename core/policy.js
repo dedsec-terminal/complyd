@@ -173,8 +173,9 @@ export function checkExceptionRequest(finding, request, policy, now = Date.now()
   if (!types.includes(request.type)) reasons.push(`type must be one of ${types.join(", ")}`);
   if (p.require_justification && String(request.justification || "").trim().length < 20)
     reasons.push("a justification of at least 20 characters is required");
-  if (!request.requested_by || !request.approved_by) reasons.push("named requester and approver are required");
-  if (p.require_distinct_approver && request.requested_by && request.requested_by === request.approved_by)
+  const norm = (x) => String(x || "").trim().toLowerCase().replace(/s+/g, " ");
+  if (!norm(request.requested_by) || !norm(request.approved_by)) reasons.push("named requester and approver are required");
+  if (p.require_distinct_approver && norm(request.requested_by) && norm(request.requested_by) === norm(request.approved_by))
     reasons.push("approver must be different from the requester (separation of duties)");
   const days = Number(request.days);
   if (!Number.isInteger(days) || days < 1 || days > p.max_days) reasons.push(`duration must be 1-${p.max_days} days`);
@@ -187,18 +188,23 @@ export function checkExceptionRequest(finding, request, policy, now = Date.now()
 
 /**
  * CI / pre-deployment gate. Returns { pass, violations[] }.
- * Excepted findings (active, approved) do not fail the gate; operational requirements still do.
+ * Excepted findings (active, approved) do not fail the gate, with two exceptions:
+ * operational requirements still fail it, and KEV / malicious findings are only
+ * suppressed by an approved false-positive determination (never by risk acceptance,
+ * including acceptances recorded before the advisory was added to KEV).
  */
 export function evaluateGate(findings, policy, now = Date.now()) {
   const violations = [];
   for (const f of findings) {
     if (f.status === "resolved") continue;
     const ex = activeException(f, now);
-    if (ex && ex.type !== "operational_requirement") continue;
+    if (ex?.type === "false_positive") continue;
     if (!policy.gate.count_unresolved_versions && f.package?.resolved === false) continue;
     const id = `${f.display_id} in ${f.package.name}@${f.package.version}`;
+    const excepted = ex && ex.type === "risk_acceptance";
     if (policy.gate.fail_on_malicious && f.malicious) violations.push({ rule: "malicious_package", finding: f.id, message: `${id}: known malicious package` });
     if (policy.gate.fail_on_kev && f.kev) violations.push({ rule: "kev", finding: f.id, message: `${id}: listed in CISA KEV` });
+    if (excepted) continue;
     if (policy.gate.fail_on_severity.includes(f.severity))
       violations.push({ rule: "severity", finding: f.id, message: `${id}: ${f.severity} severity` });
     if (policy.gate.fail_on_overdue && slaStatus(f, policy, now).state === "overdue")

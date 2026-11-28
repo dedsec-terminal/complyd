@@ -96,8 +96,9 @@ const LABELS = { CRITICAL: "critical", HIGH: "high", MODERATE: "medium", MEDIUM:
 export function isMalicious(record) {
   if (String(record.id).startsWith("MAL-")) return true;
   if (record.database_specific?.["malicious-packages-origins"]) return true;
-  const text = `${record.summary || ""} ${(record.details || "").slice(0, 400)}`;
-  return /\b(embedded malware|malicious (code|package|version)|contains malware|backdoor(ed)?)\b/i.test(text);
+  // GitHub malware advisories are titled "Malicious code in <pkg>" / "Embedded malware in <pkg>".
+  // Only the title is checked, so CVEs that merely mention malicious input are not flagged.
+  return /^(malicious (code|package|version)s? in |embedded malware in |malware in )/i.test(String(record.summary || "").trim());
 }
 
 // Severity precedence: computed CVSS v3 base score > advisory database label > default.
