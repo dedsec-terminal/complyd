@@ -4,7 +4,7 @@
 
 **Continuous dependency compliance.** complyd inventories the dependencies on developer machines and in CI. It matches them against [OSV](https://osv.dev), the [CISA KEV catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) and [FIRST EPSS](https://www.first.org/epss/), and turns the results into **control evidence** for NIST SP 800-53 Rev. 5, FedRAMP, SOC 2 and ISO/IEC 27001:2022. Remediation timelines are measured from discovery, and it generates POA&Ms, signed evidence packs, SBOMs and SARIF. The same policy is enforced with **OPA/Rego** from the design phase through Terraform plans to the CI gate.
 
-> Live demo: **https://complyd.vercel.app** · dashboard at [`/dashboard`](https://complyd.vercel.app/dashboard/)
+> Live demo: **https://complyd-ded.vercel.app** · dashboard at [`/dashboard`](https://complyd-ded.vercel.app/dashboard/)
 > The public demo uses a simulated fleet with real package versions. Every finding comes from live OSV, KEV and EPSS data.
 
 ---
