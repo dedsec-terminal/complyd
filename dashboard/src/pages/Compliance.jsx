@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { controlGuideUrl } from "../../../core/controls.js";
 import { Status } from "../ui.jsx";
 
 export default function Compliance({ state }) {
@@ -25,7 +26,10 @@ export default function Compliance({ state }) {
           <tbody>
             {fw.controls.map((c) => (
               <tr key={c.id}>
-                <td className="strong" style={{ minWidth: 160 }}>{c.id}<div className="sub">{c.title}</div></td>
+                <td className="strong" style={{ minWidth: 160 }}>
+                  <a href={controlGuideUrl(fw.id, c.id)}>{c.id}</a>
+                  <div className="sub">{c.title}</div>
+                </td>
                 <td><Status value={c.status} /></td>
                 <td style={{ minWidth: 240 }}>
                   {c.checks.map((l) => (

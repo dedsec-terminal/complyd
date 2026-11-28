@@ -91,6 +91,7 @@ footer a { color: var(--muted); }
 .ticker a.on { background: var(--hi); color: var(--bg); font-weight: 600; }
 .learn { padding-top: 20vh; max-width: 900px; }
 .learn > .list { margin-top: 24px; }
+.learn-action { margin-top: 18px; }
 .title.left { text-align: left; }
 .crumb { color: var(--muted); font-size: 0.8rem; margin-bottom: 10px; }
 .crumb a { color: var(--muted); }
@@ -110,6 +111,11 @@ footer a { color: var(--muted); }
 .block pre { background: #050505; border: 1px solid var(--border); padding: 14px; overflow-x: auto; font-size: 0.82rem; color: var(--fg); margin-bottom: 12px; }
 .block .one { color: var(--fg); font-size: 1rem; border-left: 2px solid var(--hi); padding-left: 14px; }
 .block a { color: var(--fg); }
+.block .terms + h3 { margin-top: 28px; }
+.block details summary { cursor: pointer; color: var(--fg); }
+.block details p { margin: 10px 0 0; }
+.control-links a { display: inline-block; padding: 2px 0; }
+.control-links strong { white-space: nowrap; }
 .block .btn { color: var(--fg); }
 .terms { display: grid; grid-template-columns: 200px 1fr; gap: 10px 18px; }
 .terms dt { color: var(--hi); font-size: 0.86rem; }

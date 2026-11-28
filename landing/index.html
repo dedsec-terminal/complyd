@@ -71,22 +71,58 @@
 
   <section class="section" id="controls">
     <div class="label">// control mapping</div>
-    <h2 class="h">What each check proves</h2>
+    <h2 class="h">How each check supports a control</h2>
     <div class="tw">
       <table>
         <thead><tr><th>Automated check</th><th>NIST 800-53</th><th>SOC 2</th><th>ISO 27001</th></tr></thead>
         <tbody>
-          <tr><td>Scans complete &amp; advisories fresh</td><td>RA-5, RA-5(2), CA-7</td><td>CC7.1, CC4.1</td><td>A.8.8, A.5.7</td></tr>
-          <tr><td>No findings past their deadline</td><td>SI-2, SI-2(3)</td><td>CC7.1</td><td>A.8.8</td></tr>
-          <tr><td>No known-exploited (KEV) findings</td><td>SI-5, RA-5</td><td>CC3.2</td><td>A.5.7</td></tr>
-          <tr><td>No known-malicious packages</td><td>SI-3 (package screening)</td><td>CC6.8</td><td>A.8.7</td></tr>
-          <tr><td>Dependency inventory current</td><td>CM-8, CM-8(2)</td><td>–</td><td>A.5.9</td></tr>
-          <tr><td>Exceptions justified &amp; approved</td><td>RA-7, CA-5</td><td>CC3.2</td><td>–</td></tr>
-          <tr><td>Every finding tracked in a POA&amp;M</td><td>CA-5</td><td>CC4.2</td><td>–</td></tr>
+          <tr>
+            <td>Scans complete &amp; advisories fresh</td>
+            <td><a href="/learn/controls/nist-800-53/ra-5/">RA-5</a>, <a href="/learn/controls/nist-800-53/ra-5-2/">RA-5(2)</a>, <a href="/learn/controls/nist-800-53/ca-7/">CA-7</a></td>
+            <td><a href="/learn/controls/soc2/cc7-1/">CC7.1</a>, <a href="/learn/controls/soc2/cc4-1/">CC4.1</a></td>
+            <td><a href="/learn/controls/iso27001/a-8-8/">A.8.8</a>, <a href="/learn/controls/iso27001/a-5-7/">A.5.7</a></td>
+          </tr>
+          <tr>
+            <td>No findings past their deadline</td>
+            <td><a href="/learn/controls/nist-800-53/si-2/">SI-2</a>, <a href="/learn/controls/nist-800-53/si-2-3/">SI-2(3)</a></td>
+            <td><a href="/learn/controls/soc2/cc7-1/">CC7.1</a></td>
+            <td><a href="/learn/controls/iso27001/a-8-8/">A.8.8</a></td>
+          </tr>
+          <tr>
+            <td>No known-exploited (KEV) findings</td>
+            <td><a href="/learn/controls/nist-800-53/si-5/">SI-5</a>, <a href="/learn/controls/nist-800-53/ra-5/">RA-5</a></td>
+            <td><a href="/learn/controls/soc2/cc3-2/">CC3.2</a></td>
+            <td><a href="/learn/controls/iso27001/a-5-7/">A.5.7</a></td>
+          </tr>
+          <tr>
+            <td>No known-malicious packages</td>
+            <td><a href="/learn/controls/nist-800-53/si-3/">SI-3</a> (package screening)</td>
+            <td><a href="/learn/controls/soc2/cc6-8/">CC6.8</a></td>
+            <td><a href="/learn/controls/iso27001/a-8-7/">A.8.7</a>, <a href="/learn/controls/iso27001/a-5-21/">A.5.21</a></td>
+          </tr>
+          <tr>
+            <td>Dependency inventory current</td>
+            <td><a href="/learn/controls/nist-800-53/cm-8/">CM-8</a>, <a href="/learn/controls/nist-800-53/cm-8-2/">CM-8(2)</a></td>
+            <td>–</td>
+            <td><a href="/learn/controls/iso27001/a-5-9/">A.5.9</a></td>
+          </tr>
+          <tr>
+            <td>Exceptions justified &amp; approved</td>
+            <td><a href="/learn/controls/nist-800-53/ra-7/">RA-7</a>, <a href="/learn/controls/nist-800-53/ca-5/">CA-5</a></td>
+            <td><a href="/learn/controls/soc2/cc3-2/">CC3.2</a></td>
+            <td>–</td>
+          </tr>
+          <tr>
+            <td>Every finding tracked in a POA&amp;M</td>
+            <td><a href="/learn/controls/nist-800-53/ca-5/">CA-5</a></td>
+            <td><a href="/learn/controls/soc2/cc4-2/">CC4.2</a></td>
+            <td>–</td>
+          </tr>
         </tbody>
       </table>
     </div>
-    <p class="note">FedRAMP Moderate uses the same 800-53 controls with legacy ConMon timeframes. Each mapping states which slice of the control is automated; complyd provides evidence, it doesn't certify compliance.</p>
+    <p class="note">Follow a control ID to see the evidence Complyd produces and what an assessor would still need. The <a href="/learn/fedramp/">FedRAMP guide</a> explains the demo's legacy remediation policy.</p>
+    <p class="learn-action"><a class="btn" href="/learn/controls/">Browse all control guides</a></p>
   </section>
 
   <section class="section" id="privacy">

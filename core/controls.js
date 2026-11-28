@@ -77,6 +77,12 @@ export const CONTROLS = {
   },
 };
 
+export function controlGuideUrl(framework, id) {
+  const catalog = framework === "fedramp" ? "nist-800-53" : framework;
+  const slug = id.toLowerCase().replace(/[.(]/g, "-").replace(/\)/g, "");
+  return `/learn/controls/${catalog}/${slug}/`;
+}
+
 // Automated checks -> controls. `scope` describes what the check evidences for that control.
 export const CHECKS = [
   {

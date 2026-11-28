@@ -1,8 +1,24 @@
-// Renders the /learn pages (one per ticker concept) into public/learn/.
+// Renders the concept and control guides into public/learn/.
 import { mkdirSync, writeFileSync } from "node:fs";
+import { CHECKS, CONTROLS, FRAMEWORKS, controlGuideUrl } from "../core/controls.js";
+import { CONTROL_GUIDES } from "./control-guides.mjs";
 import { TOPICS } from "./learn-content.mjs";
 
-const esc = (s) => String(s).replace(/&(?!amp;|lt;|gt;|quot;)/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const esc = (s) => String(s).replace(/&(?!amp;|lt;|gt;|quot;)/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+const CONTROL_INDEX = "/learn/controls/";
+const CONTROL_SOURCES = {
+  "nist-800-53": [
+    ["NIST SP 800-53 Rev. 5 control catalog", "https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final"],
+    ["NIST SP 800-53A Rev. 5 assessment procedures", "https://csrc.nist.gov/pubs/sp/800/53/a/r5/final"],
+  ],
+  soc2: [["AICPA Trust Services Criteria and points of focus", "https://www.aicpa-cima.com/resources/download/2017-trust-services-criteria-with-revised-points-of-focus-2022"]],
+  iso27001: [
+    ["ISO/IEC 27001:2022 requirements and Annex A", "https://www.iso.org/standard/27001"],
+    ["ISO/IEC 27002:2022 implementation guidance", "https://www.iso.org/standard/75652.html"],
+  ],
+};
+const controlFrameworks = FRAMEWORKS.filter((f) => f.id in CONTROL_GUIDES);
 
 const head = (title, desc) => `<!doctype html>
 <html lang="en">
@@ -30,6 +46,7 @@ const nav = (active) => `<header class="top">
   </nav>
   <div class="ticker" aria-label="Topics">
     <a href="/learn/"${active === "" ? ' class="on"' : ""}>learn</a>
+    <a href="${CONTROL_INDEX}"${active === "controls" ? ' class="on" aria-current="true"' : ""}>controls</a>
     ${TOPICS.map((t) => `<a href="/learn/${t.slug}/"${active === t.slug ? ' class="on"' : ""}>${esc(t.title)}</a>`).join("\n    ")}
   </div>
 </header>`;
@@ -118,12 +135,82 @@ ${nav("")}
 <main class="learn">
   <h1 class="title left">learn</h1>
   <p class="lead">Ten concepts behind dependency compliance, each explained from zero to the level expected of a GRC engineering intern. Every page starts simple, goes deeper, then shows the concept live in complyd.</p>
+  <p class="learn-action"><a class="btn" href="${CONTROL_INDEX}">Browse control guides</a></p>
   <div class="list">
     ${TOPICS.map((t, i) => `<a class="post" href="/learn/${t.slug}/">
       <div class="meta"><div><span>Topic</span><b>${String(i + 1).padStart(2, "0")}</b></div><div><span>Level</span><b>beginner → intern</b></div></div>
       <div><h3>${esc(t.title)}</h3><p>${esc(t.tagline)}</p><div class="tags">[${esc(t.full.toLowerCase())}]</div></div>
     </a>`).join("\n    ")}
   </div>
+</main>
+${foot}`;
+}
+
+function controlIndex() {
+  return `${head("Control guides", "Understand the controls mapped to Complyd checks and practice collecting evidence for them.")}
+${nav("controls")}
+<main class="learn">
+  <p class="crumb"><a href="/learn/">learn</a> / controls</p>
+  <h1 class="title left">Control guides</h1>
+  <p class="lead">Learn what each control requires, see the evidence Complyd can produce, and practice reviewing that evidence.</p>
+  ${controlFrameworks.map(({ id, name }) => `
+    <section class="block">
+      <h2>${esc(name)}</h2>
+      <ul class="control-links">${Object.entries(CONTROLS[id]).map(([code, control]) =>
+        `<li><a href="${controlGuideUrl(id, code)}"><strong>${esc(code)}</strong> ${esc(control.title)}</a></li>`
+      ).join("")}</ul>
+    </section>`).join("")}
+</main>
+${foot}`;
+}
+
+function controlPage(framework, code, control, guide) {
+  const { id, name } = framework;
+  const mapping = CHECKS.flatMap((check) => check.maps
+    .filter((map) => map.fw === id && map.controls.includes(code))
+    .map((map) => [check.title, map.scope]));
+  const sources = [...CONTROL_SOURCES[id]];
+  const fedramp = id === "nist-800-53" && CONTROLS.fedramp[code];
+  if (fedramp) sources.push(["FedRAMP Rev5 control guidance", "https://www.fedramp.gov/2026/reference/rev5-control-guidance/"]);
+  return `${head(`${code}: ${control.title}`, guide.summary)}
+${nav("controls")}
+<main class="learn">
+  <p class="crumb"><a href="/learn/">learn</a> / <a href="${CONTROL_INDEX}">controls</a> / ${esc(code)}</p>
+  <h1 class="title left">${esc(code)}</h1>
+  <p class="full">${esc(name)}</p>
+  <p class="lead">${esc(control.title)}</p>
+  <nav class="levels" aria-label="Reading path">
+    <a href="#basics">Basics</a><a href="#practice">Implementation</a><a href="#evidence">Evidence</a><a href="#complyd">In Complyd</a><a href="#intern">Intern exercise</a>
+  </nav>
+  <section class="block" id="basics">
+    <h2>What it asks for</h2>
+    <p class="one">${esc(guide.summary)}</p>
+  </section>
+  <section class="block" id="practice">
+    <h2>How teams implement it</h2>
+    <p>${esc(guide.practice)}</p>
+  </section>
+  <section class="block" id="evidence">
+    <h2>What an assessor would look for</h2>
+    <p>${esc(guide.evidence)}</p>
+  </section>
+  <section class="block" id="complyd">
+    <h2>What Complyd can show</h2>
+    <dl class="terms">${mapping.map(([title, scope]) => `<dt>${esc(title)}</dt><dd>${esc(scope)}</dd>`).join("")}</dl>
+    <h3>Additional evidence to collect</h3>
+    <p>${esc(control.manual)}</p>
+    ${fedramp ? `<p>For a FedRAMP Rev5 system, check the applicable FedRAMP rules and authorization requirements. See the <a href="/learn/fedramp/">FedRAMP guide</a>.</p>` : ""}
+    <p><a class="btn" href="/dashboard/f/community/controls">Explore live controls</a></p>
+  </section>
+  <section class="block" id="intern">
+    <h2>Practice as a GRC engineering intern</h2>
+    <p>${esc(guide.exercise)}</p>
+    <details><summary>Example answer</summary><p>${esc(guide.answer)}</p></details>
+  </section>
+  <section class="block">
+    <h2>Read the source</h2>
+    <ul>${sources.map(([label, href]) => `<li><a href="${href}">${esc(label)}</a></li>`).join("")}</ul>
+  </section>
 </main>
 ${foot}`;
 }
@@ -135,5 +222,19 @@ export function buildLearn(outDir) {
     mkdirSync(`${outDir}/learn/${t.slug}`, { recursive: true });
     writeFileSync(`${outDir}/learn/${t.slug}/index.html`, topicPage(t, i));
   });
-  return TOPICS.length;
+  const controlDir = `${outDir}${CONTROL_INDEX}`;
+  mkdirSync(controlDir, { recursive: true });
+  writeFileSync(`${controlDir}index.html`, controlIndex());
+  let controlCount = 0;
+  for (const framework of controlFrameworks) {
+    for (const [code, control] of Object.entries(CONTROLS[framework.id])) {
+      const guide = CONTROL_GUIDES[framework.id][code];
+      if (!guide) throw new Error(`Missing guide for ${framework.id} ${code}`);
+      const dir = `${outDir}${controlGuideUrl(framework.id, code)}`;
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(`${dir}index.html`, controlPage(framework, code, control, guide));
+      controlCount++;
+    }
+  }
+  return `${TOPICS.length} concept guides, ${controlCount} control guides`;
 }
