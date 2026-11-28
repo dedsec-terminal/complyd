@@ -78,6 +78,7 @@ footer a { color: var(--muted); }
   .ticker { padding: 8px 16px; }
   main { padding-top: 30vh; padding-left: 16px; padding-right: 16px; }
   .title { font-size: 3.4rem; }
+  .section { scroll-margin-top: 190px; }
   .post { grid-template-columns: 1fr; gap: 14px; padding: 20px; }
   .meta { flex-direction: row; justify-content: space-between; gap: 12px; }
   footer { padding: 18px 16px; }
@@ -89,6 +90,7 @@ footer a { color: var(--muted); }
 .ticker a:hover { color: var(--hi); }
 .ticker a.on { background: var(--hi); color: var(--bg); font-weight: 600; }
 .learn { padding-top: 20vh; max-width: 900px; }
+.learn > .list { margin-top: 24px; }
 .title.left { text-align: left; }
 .crumb { color: var(--muted); font-size: 0.8rem; margin-bottom: 10px; }
 .crumb a { color: var(--muted); }
@@ -116,8 +118,8 @@ footer a { color: var(--muted); }
 .pager .post { grid-template-columns: 1fr; padding: 20px; }
 .pager .label { display: block; margin-bottom: 6px; }
 @media (max-width: 640px) {
-  .learn { padding-top: 32vh; }
-  .block { padding: 18px; }
+  .learn { padding-top: 156px; }
+  .block { padding: 18px; scroll-margin-top: 150px; }
   .terms { grid-template-columns: 1fr; gap: 2px; }
   .terms dd { margin-bottom: 10px; }
   .pager { grid-template-columns: 1fr; }

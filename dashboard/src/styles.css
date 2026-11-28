@@ -45,7 +45,7 @@ button, input, select, textarea { font: inherit; }
 .tabs .count { margin-left: 6px; color: var(--alert); }
 .tabs a.active .count { color: var(--bg); }
 
-.page { max-width: 1840px; margin: 0 auto; padding: 34px 36px 90px; }
+.page { padding: 34px 36px 90px; }
 .page-title { font: 3.4rem/1 var(--header); color: var(--hi); text-shadow: 0 0 10px rgba(255, 255, 255, 0.18); letter-spacing: 1px; }
 .page-sub { color: var(--muted); font-size: 0.82rem; margin: 6px 0 26px; }
 .page-sub b { color: var(--soft); font-weight: 500; }
@@ -134,6 +134,7 @@ pre.code { background: #050505; border: 1px solid var(--border); padding: 14px; 
 .ok { border: 1px solid var(--soft); color: var(--fg); padding: 10px 12px; font-size: 0.82rem; }
 .secret { border: 1px solid var(--hi); padding: 16px; background: #050505; }
 .loading { padding: 80px 0; text-align: center; color: var(--muted); font: 1.8rem var(--header); }
+.time-to-fix { align-self: start; }
 .mttr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .mttr > div { border: 1px dashed var(--border); padding: 10px; min-width: 0; }
 .mttr .v { font: 2rem/1 var(--header); color: var(--hi); margin: 4px 0; }

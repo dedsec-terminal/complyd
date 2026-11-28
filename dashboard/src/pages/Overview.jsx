@@ -96,7 +96,7 @@ export default function Overview({ state, slug }) {
             </div>
           )}
         </div>
-        <div className="card">
+        <div className="card time-to-fix">
           <h2>Time to fix</h2>
           <p className="hint">Average days from discovery to a verified fix (SI-2(3)).</p>
           <div className="mttr">
