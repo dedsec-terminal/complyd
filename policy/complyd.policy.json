@@ -1,0 +1,12 @@
+{
+  "extends": "fedramp-legacy",
+  "id": "complyd-repo",
+  "name": "complyd repository gate",
+  "gate": {
+    "fail_on_severity": ["critical", "high"],
+    "fail_on_kev": true,
+    "fail_on_malicious": true,
+    "fail_on_overdue": true,
+    "count_unresolved_versions": true
+  }
+}

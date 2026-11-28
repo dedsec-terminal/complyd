@@ -1,0 +1,73 @@
+name: compliance-gate
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1" # weekly re-check: new advisories can fail an unchanged repo
+permissions:
+  contents: read
+  security-events: write
+env:
+  OPA_VERSION: v1.23.0
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: open-policy-agent/setup-opa@v2
+        with:
+          version: ${{ env.OPA_VERSION }}
+
+      - name: Policy unit tests
+        run: opa test policy/rego -v
+
+      - name: Scan this repository (dependency gate)
+        run: |
+          node agent/complyd.js scan . --policy policy/complyd.policy.json \
+            --json out/report.json --opa-data out/opa-data.json \
+            --sarif out/complyd.sarif --sbom out/sbom.cdx.json --poam out/poam.csv
+
+      - name: OPA decision must match the scanner (parity)
+        if: always()
+        run: |
+          opa eval -d policy/rego -d out/opa-data.json -i out/report.json \
+            --format pretty 'data.complyd.gate'
+          opa eval -d policy/rego -d out/opa-data.json -i out/report.json \
+            --fail-defined 'not data.complyd.gate.parity'
+
+      - name: Upload SARIF to code scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: out/complyd.sarif
+          category: complyd
+
+      - name: Gate self-test (a known-vulnerable fixture must fail)
+        run: |
+          node scripts/make-fixture.mjs "$RUNNER_TEMP/fixture"
+          set +e
+          node agent/complyd.js scan "$RUNNER_TEMP/fixture" --quiet --no-fail --json out/fixture-report.json --opa-data out/fixture-opa.json
+          node agent/complyd.js scan "$RUNNER_TEMP/fixture" --quiet
+          code=$?
+          set -e
+          echo "fixture gate exit code: $code"
+          test "$code" -eq 1
+          opa eval -d policy/rego -d out/fixture-opa.json -i out/fixture-report.json \
+            --fail-defined 'not data.complyd.gate.parity'
+
+      - name: Design-phase and IaC policy demo (expected violations)
+        run: |
+          echo "## Design review: examples/design/architecture.json" >> "$GITHUB_STEP_SUMMARY"
+          opa eval -d policy/rego -i examples/design/architecture.json --format pretty 'data.complyd.design.deny' | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "## Terraform plan: examples/terraform/plan.json" >> "$GITHUB_STEP_SUMMARY"
+          opa eval -d policy/rego -i examples/terraform/plan.json --format pretty 'data.complyd.terraform.deny' | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compliance-evidence
+          path: out/

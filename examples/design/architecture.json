@@ -1,0 +1,18 @@
+{
+  "system": "payments-api",
+  "description": "Card payment API used by the web portal. Design-phase description validated by policy/rego/design.rego before implementation starts.",
+  "data_classification": "confidential",
+  "components": [
+    { "name": "public-api", "internet_facing": true, "boundary_protection": "api-gateway+waf", "users": true, "auth": { "mfa": true, "unique_identities": true }, "logging": { "enabled": true, "retention_days": 365 }, "service_account_scope": "scoped" },
+    { "name": "admin-console", "internet_facing": true, "users": true, "auth": { "mfa": false, "unique_identities": true }, "logging": { "enabled": true, "retention_days": 30 }, "service_account_scope": "admin" },
+    { "name": "settlement-worker", "internet_facing": false, "logging": { "enabled": false } }
+  ],
+  "data_stores": [
+    { "name": "payments-db", "encrypted_at_rest": true },
+    { "name": "export-bucket", "encrypted_at_rest": false }
+  ],
+  "flows": [
+    { "from": "public-api", "to": "payments-db", "encrypted": true },
+    { "from": "settlement-worker", "to": "export-bucket", "encrypted": false }
+  ]
+}

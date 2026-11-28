@@ -1,0 +1,12 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.9.0",
+  "resource_changes": [
+    { "address": "aws_security_group.bastion", "type": "aws_security_group", "change": { "actions": ["create"], "after": { "name": "bastion", "ingress": [{ "from_port": 22, "to_port": 22, "protocol": "tcp", "cidr_blocks": ["0.0.0.0/0"] }] } } },
+    { "address": "aws_security_group.web", "type": "aws_security_group", "change": { "actions": ["create"], "after": { "name": "web", "ingress": [{ "from_port": 443, "to_port": 443, "protocol": "tcp", "cidr_blocks": ["0.0.0.0/0"] }] } } },
+    { "address": "aws_ebs_volume.data", "type": "aws_ebs_volume", "change": { "actions": ["create"], "after": { "size": 100, "encrypted": false } } },
+    { "address": "aws_db_instance.payments", "type": "aws_db_instance", "change": { "actions": ["create"], "after": { "engine": "postgres", "storage_encrypted": true, "publicly_accessible": false } } },
+    { "address": "aws_s3_bucket_public_access_block.exports", "type": "aws_s3_bucket_public_access_block", "change": { "actions": ["create"], "after": { "block_public_acls": true, "block_public_policy": false, "ignore_public_acls": true, "restrict_public_buckets": true } } },
+    { "address": "aws_iam_policy.ci_deployer", "type": "aws_iam_policy", "change": { "actions": ["create"], "after": { "name": "ci-deployer", "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"*\",\"Resource\":\"*\"}]}" } } }
+  ]
+}
