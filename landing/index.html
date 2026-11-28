@@ -3,148 +3,111 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>complyd · Continuous dependency compliance</title>
-  <meta name="description" content="complyd turns dependency vulnerabilities into compliance evidence: OSV + CISA KEV findings mapped to NIST 800-53, FedRAMP, SOC 2 and ISO 27001 controls, with remediation SLAs, POA&M, signed evidence packs and an OPA policy gate.">
+  <title>complyd · dependency compliance for real fleets</title>
+  <meta name="description" content="Join a live fleet with one command. complyd scans your lockfiles, matches OSV + CISA KEV, and maps every finding to NIST 800-53, FedRAMP, SOC 2 and ISO 27001 controls with remediation deadlines, a POA&M and signed evidence.">
   <link rel="icon" type="image/svg+xml" href="/logo.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=VT323&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-<header class="nav">
-  <a class="brand" href="/"><img src="/logo.svg" alt="" width="28" height="28"> complyd</a>
-  <nav class="links" aria-label="Sections">
-    <a href="#how">How it works</a>
-    <a href="#controls">Control mapping</a>
-    <a href="#shift-left">Shift left</a>
-    <a href="#evidence">Evidence</a>
-    <a href="#security">Security</a>
+<header class="top">
+  <nav class="bar">
+    <a class="brand" href="/"><img src="/logo.svg" alt=""> complyd</a>
+    <div class="links">
+      <a href="/dashboard/">Dashboard</a>
+      <a href="#how">How it works</a>
+      <a href="#controls">Controls</a>
+      <a href="https://github.com/dedsec-terminal/complyd" rel="noopener">GitHub</a>
+    </div>
   </nav>
-  <div class="actions">
-    <a class="btn ghost" href="https://github.com/dedsec-terminal/complyd" rel="noopener">GitHub</a>
-    <a class="btn primary" href="/dashboard/">Live dashboard →</a>
+  <div class="ticker" aria-label="Highlights">
+    <span class="on">live</span>
+    <span>OSV <b>+</b> CISA KEV <b>+</b> EPSS</span>
+    <span>NIST 800-53</span><span>FedRAMP</span><span>SOC 2</span><span>ISO 27001</span>
+    <span>30/90/180-day deadlines</span><span>POA&amp;M</span><span>Ed25519 evidence</span>
   </div>
 </header>
 
 <main>
-  <section class="hero">
-    <p class="eyebrow">GRC automation · open source</p>
-    <h1>Dependency risk, turned into <span class="hl">control evidence</span>.</h1>
-    <p class="lede">complyd inventories every dependency on your developer machines and in CI, matches it against OSV, CISA KEV and EPSS, and maps each finding to <strong>NIST 800-53, FedRAMP, SOC 2 and ISO 27001</strong> controls. It tracks discovery-dated remediation timelines and produces a POA&amp;M, a signed evidence pack and an SBOM without anyone filling in a spreadsheet.</p>
-    <div class="cta">
-      <a class="btn primary big" href="/dashboard/">Open the live dashboard</a>
-      <a class="btn ghost big" href="#shift-left">See the CI gate</a>
-    </div>
+  <h1 class="title">complyd</h1>
+  <p class="tag">Join a live fleet with <em>one command</em>. Your lockfiles are matched against OSV and CISA KEV, and every finding becomes control evidence for <em>NIST 800-53, FedRAMP, SOC 2 and ISO 27001</em>, with remediation deadlines, a POA&amp;M and signed evidence.</p>
+  <div class="cta">
+    <a class="btn solid" href="/dashboard/f/community">View the live fleet</a>
+    <a class="btn" href="/dashboard/new">Create your fleet</a>
+  </div>
 
-    <div class="terminal" aria-label="Example complyd scan output">
-      <div class="term-bar"><i></i><i></i><i></i><span>complyd scan ./services --policy fedramp-legacy</span></div>
-<pre><span class="c-dim">complyd 1.0.0: 2 project(s), policy fedramp-legacy</span>
+  <div class="cmd">
+    <div class="cmd-head"><span>quick start · run inside any project folder</span><span>node 18+</span></div>
+<pre><span class="p">$ </span>npx github:dedsec-terminal/complyd-agent join community
+<span class="d">  scanning ./ : 3 project(s) found
+  uploads only: package names + versions, folder name, hashed path
+  joined "Community fleet" as quiet-heron-3f1a
+  3 project(s), 412 packages scanned, 7 open finding(s)
 
-<span class="c-red">critical</span> P1 <b>CVE-2021-44228</b>   log4j-core@2.14.1 <span class="c-dim">-> 2.15.0</span> <span class="c-red">KEV</span>
-<span class="c-red">critical</span> P1 <b>CVE-2020-14343</b>   PyYAML@5.3.1 <span class="c-dim">-> 5.4</span>
-<span class="c-red">high    </span> P1 <b>CVE-2021-4229 </b>   ua-parser-js@0.7.29 <span class="c-red">MALICIOUS</span>
-<span class="c-yel">medium  </span> P3 <b>CVE-2023-32681</b>   requests@2.27.0 <span class="c-dim">-> 2.31.0</span>
+  dashboard: https://complyd-ded.vercel.app/dashboard/f/community</span></pre>
+  </div>
 
-6 packages, 42 findings, scan complete
-<span class="c-red">gate: FAIL - 6 violation(s) under policy fedramp-legacy</span>
-<span class="c-red">  kev: 2</span>  <span class="c-dim">(Known-exploited vulnerabilities must not ship.)</span>
-<span class="c-dim">wrote report.json · complyd.sarif · sbom.cdx.json · poam.csv</span></pre>
-    </div>
-  </section>
-
-  <section class="strip" aria-label="Highlights">
-    <div><b>4</b><span>frameworks mapped, with scope notes</span></div>
-    <div><b>11</b><span>automated control checks</span></div>
-    <div><b>30/90/180</b><span>day timelines from discovery</span></div>
-    <div><b>Ed25519</b><span>signed evidence packs</span></div>
-  </section>
-
-  <section id="how" class="section">
-    <p class="eyebrow">How it works</p>
-    <h2>From lockfile to auditor-ready evidence</h2>
-    <div class="steps">
-      <article><span class="n">01</span><h3>Inventory</h3><p>A zero-dependency agent reads lockfiles and manifests (npm, PyPI, Go, Maven) on enrolled machines. It reports only package names and versions, and flags declared ranges as lower confidence.</p></article>
-      <article><span class="n">02</span><h3>Match and enrich</h3><p>OSV advisories are evaluated per the OSV range spec, aliases (GHSA, PYSEC, CVE) are merged, CVSS v3.1 scores are computed from vectors, and findings are enriched with CISA KEV and FIRST EPSS.</p></article>
-      <article><span class="n">03</span><h3>Govern</h3><p>Policy-as-code assigns due dates from the original discovery date. Findings auto-close only after a complete rescan. Exceptions need a justification, an expiry and an approver who isn't the requester.</p></article>
-      <article><span class="n">04</span><h3>Prove</h3><p>11 automated checks evaluate controls continuously. A POA&amp;M, an SBOM and an Ed25519-signed evidence pack anchored to a hash-chained audit trail are generated on demand.</p></article>
+  <section class="section" id="how">
+    <div class="label">// how it works</div>
+    <h2 class="h">Three steps, no account</h2>
+    <div class="list">
+      <a class="post" href="/dashboard/f/community">
+        <div class="meta"><div><span>Step</span><b>01</b></div><div><span>Time</span><b>~10s</b></div></div>
+        <div><h3>Join a fleet</h3><p>Run one command in your code folder. Join the public community fleet, or create a private fleet and share its join code with your team.</p><div class="tags">[npx] [no signup] [no install]</div></div>
+      </a>
+      <div class="post">
+        <div class="meta"><div><span>Step</span><b>02</b></div><div><span>Data</span><b>minimal</b></div></div>
+        <div><h3>Scan &amp; match</h3><p>The agent reads lockfiles (npm, PyPI, Go, Maven) and uploads only package names and versions. The cloud matches them against OSV using the advisory spec's range rules, computes CVSS 3.1 scores, and flags known-exploited (KEV) and malicious packages.</p><div class="tags">[osv] [cisa-kev] [epss] [cvss]</div></div>
+      </div>
+      <div class="post">
+        <div class="meta"><div><span>Step</span><b>03</b></div><div><span>Output</span><b>evidence</b></div></div>
+        <div><h3>Prove it</h3><p>Each finding gets a due date counted from when it was discovered and is mapped to controls. 10 automated checks report pass/fail with honest denominators. Export a POA&amp;M or an Ed25519-signed evidence pack in one click.</p><div class="tags">[poam] [signed evidence] [sla]</div></div>
+      </div>
     </div>
   </section>
 
-  <section id="controls" class="section alt">
-    <p class="eyebrow">Control mapping</p>
-    <h2>Mapped honestly, with denominators</h2>
-    <p class="sub">Every mapping states which slice of the control is automated, and what still needs manual evidence. complyd reports check results with explicit denominators, not a "compliance %".</p>
-    <div class="table-wrap">
+  <section class="section" id="controls">
+    <div class="label">// control mapping</div>
+    <h2 class="h">What each check proves</h2>
+    <div class="tw">
       <table>
-        <thead><tr><th>Automated check</th><th>NIST 800-53 r5</th><th>FedRAMP</th><th>SOC 2</th><th>ISO 27001:2022</th></tr></thead>
+        <thead><tr><th>Automated check</th><th>NIST 800-53</th><th>SOC 2</th><th>ISO 27001</th></tr></thead>
         <tbody>
-          <tr><td>Scans complete, advisory feed fresh</td><td>RA-5, RA-5(2), SI-5, CA-7</td><td>RA-5, RA-5(2), SI-5</td><td>CC7.1, CC4.1</td><td>A.8.8, A.5.7</td></tr>
-          <tr><td>No findings past remediation due date</td><td>SI-2, SI-2(3)</td><td>SI-2</td><td>CC7.1</td><td>A.8.8</td></tr>
-          <tr><td>No known-exploited (KEV) findings open</td><td>SI-5, RA-5</td><td>SI-5, RA-5</td><td>CC3.2</td><td>A.5.7, A.8.8</td></tr>
-          <tr><td>No known-malicious packages</td><td>SI-3 <em>(package screening only)</em></td><td>SI-3</td><td>CC6.8</td><td>A.8.7, A.5.21</td></tr>
-          <tr><td>Dependency inventory current</td><td>CM-8, CM-8(2)</td><td>CM-8</td><td></td><td>A.5.9</td></tr>
-          <tr><td>Exceptions justified, independently approved, unexpired</td><td>RA-7, CA-5</td><td>RA-7, CA-5</td><td>CC3.2</td><td></td></tr>
-          <tr><td>Every open finding tracked in the POA&amp;M</td><td>CA-5</td><td>CA-5</td><td>CC4.2</td><td></td></tr>
-          <tr><td>Audit chain verifies</td><td>AU-3, AU-12 <em>(AU-9 not claimed)</em></td><td>AU-12</td><td></td><td>A.8.15</td></tr>
+          <tr><td>Scans complete &amp; advisories fresh</td><td>RA-5, RA-5(2), CA-7</td><td>CC7.1, CC4.1</td><td>A.8.8, A.5.7</td></tr>
+          <tr><td>No findings past their deadline</td><td>SI-2, SI-2(3)</td><td>CC7.1</td><td>A.8.8</td></tr>
+          <tr><td>No known-exploited (KEV) findings</td><td>SI-5, RA-5</td><td>CC3.2</td><td>A.5.7</td></tr>
+          <tr><td>No known-malicious packages</td><td>SI-3 (package screening)</td><td>CC6.8</td><td>A.8.7</td></tr>
+          <tr><td>Dependency inventory current</td><td>CM-8, CM-8(2)</td><td>–</td><td>A.5.9</td></tr>
+          <tr><td>Exceptions justified &amp; approved</td><td>RA-7, CA-5</td><td>CC3.2</td><td>–</td></tr>
+          <tr><td>Every finding tracked in a POA&amp;M</td><td>CA-5</td><td>CC4.2</td><td>–</td></tr>
         </tbody>
       </table>
     </div>
+    <p class="note">FedRAMP Moderate uses the same 800-53 controls with legacy ConMon timeframes. Each mapping states which slice of the control is automated; complyd provides evidence, it doesn't certify compliance.</p>
   </section>
 
-  <section id="shift-left" class="section">
-    <p class="eyebrow">Shift left</p>
-    <h2>One policy, enforced from design to deploy</h2>
-    <div class="split">
-      <div>
-        <ul class="ticks">
-          <li><b>Design phase:</b> OPA validates a declarative <code>architecture.json</code> for MFA (IA-2), encryption in transit and at rest (SC-8, SC-28), boundary protection (SC-7) and log retention (AU-11).</li>
-          <li><b>Build:</b> <code>complyd scan</code> gates pull requests and uploads SARIF to GitHub code scanning. It exits 2 if any advisory lookup fails, so an incomplete scan never passes.</li>
-          <li><b>Pre-deploy:</b> OPA checks Terraform plans for open admin ports, public buckets, unencrypted storage and wildcard IAM (SC-7, SC-28, AC-6).</li>
-          <li><b>Parity:</b> the JSON policy is loaded by both the scanner and Rego (<code>data.complyd.policy</code>). CI fails if they ever disagree.</li>
-        </ul>
+  <section class="section" id="privacy">
+    <div class="label">// security by design</div>
+    <h2 class="h">Built to pass its own audit</h2>
+    <div class="list">
+      <div class="post">
+        <div class="meta"><div><span>Agent</span><b>read-only</b></div><div><span>Ports</span><b>none</b></div></div>
+        <div><h3>Nothing runs on your machine but a scan</h3><p>No remote commands, ever. The agent never uploads full paths, file contents or env vars. On the community fleet hostnames are never stored, only a random or chosen label.</p><div class="tags">[zero deps] [no remote exec] [privacy]</div></div>
       </div>
-<pre class="code">- run: node agent/complyd.js scan . \
-    --policy policy/complyd.policy.json \
-    --json out/report.json --opa-data out/opa.json \
-    --sarif out/complyd.sarif --sbom out/sbom.cdx.json
-- uses: github/codeql-action/upload-sarif@v3
-  with: { sarif_file: out/complyd.sarif }
-- run: opa test policy/rego
-- run: opa eval -d policy/rego -d out/opa.json \
-    -i out/report.json \
-    --fail-defined 'not data.complyd.gate.parity'</pre>
-    </div>
-  </section>
-
-  <section id="evidence" class="section alt">
-    <p class="eyebrow">Evidence</p>
-    <h2>Reports for engineers and for auditors</h2>
-    <div class="cards">
-      <article><h3>POA&amp;M</h3><p>One row per open finding: controls, original detection date, scheduled completion, milestones, vendor dependency and deviation columns, following legacy FedRAMP template naming. It is safe against CSV formula injection.</p></article>
-      <article><h3>Signed evidence pack</h3><p>Check results, control status, findings with SLA state and MTTR, canonicalized (RFC 8785) and signed with Ed25519. Verify it offline with <code>complyd verify</code>.</p></article>
-      <article><h3>SBOM</h3><p>A CycloneDX 1.5 inventory with package URLs and embedded vulnerability data, per project or fleet-wide.</p></article>
-      <article><h3>SARIF</h3><p>Findings appear in GitHub code scanning at the exact manifest line, with CVSS-based security severity.</p></article>
-    </div>
-  </section>
-
-  <section id="security" class="section">
-    <p class="eyebrow">Security by design</p>
-    <h2>A compliance tool should pass its own audit</h2>
-    <div class="cards three">
-      <article><h3>No remote execution</h3><p>The server never sends commands to machines. Fixes are run by the owner, and closure is verified by rescan.</p></article>
-      <article><h3>Bound, hashed credentials</h3><p>Each agent token is stored as a SHA-256 hash and bound to a server-assigned machine ID. Comparisons are constant-time and failures are rate-limited.</p></article>
-      <article><h3>Fail closed</h3><p>Public deployments are read-only. Writes need durable storage and an admin token, and incomplete scans never pass the gate or close findings.</p></article>
-      <article><h3>Tamper-evident audit</h3><p>Every action is hash-chained. The chain head is signed into each evidence pack as an external checkpoint.</p></article>
-      <article><h3>Strict input handling</h3><p>Agent payloads are validated against an ecosystem allowlist with size limits. Errors never leak stack traces, and the dashboard ships with a strict CSP.</p></article>
-      <article><h3>Honest scope</h3><p>Every mapping says which slice of the control is automated. complyd supplies evidence; it doesn't certify compliance.</p></article>
+      <div class="post">
+        <div class="meta"><div><span>Tenancy</span><b>isolated</b></div><div><span>Keys</span><b>hashed</b></div></div>
+        <div><h3>Scoped credentials, fail-closed scans</h3><p>Each kind of key does one thing only: a join code can only enroll, a machine token can only upload for its machine, and the admin key manages the fleet. Every database query is scoped to one fleet, limits are rate-checked in the database, and an incomplete scan can never close a finding or pass the gate.</p><div class="tags">[tenant isolation] [rate limits] [fail closed]</div></div>
+      </div>
     </div>
   </section>
 </main>
 
-<footer class="footer">
-  <span class="brand small"><img src="/logo.svg" alt="" width="20" height="20"> complyd</span>
-  <span>MIT licensed · <a href="https://github.com/dedsec-terminal/complyd" rel="noopener">GitHub</a> · <a href="/dashboard/">Dashboard</a> · <a href="/install/complyd.mjs">Agent</a></span>
+<footer>
+  <span>complyd · MIT · <a href="https://github.com/dedsec-terminal/complyd" rel="noopener">source</a> · <a href="https://github.com/dedsec-terminal/complyd-agent" rel="noopener">agent</a></span>
+  <span>skull icon: Tabler Icons (MIT)</span>
 </footer>
+<script src="/fx.js" defer></script>
 </body>
 </html>

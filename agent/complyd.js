@@ -1,47 +1,38 @@
 #!/usr/bin/env node
-// complyd agent and CI scanner. Zero dependencies (Node >= 20).
+// complyd agent. Zero dependencies (Node >= 18).
 //
-//   complyd scan [path]           pre-deployment / CI scan with policy gate
-//   complyd setup                 enroll this machine with a complyd cloud
-//   complyd start                 run the monitoring agent (heartbeat + inventory)
-//   complyd status                show enrollment and last activity
-//   complyd verify <evidence>     verify a signed evidence pack
+//   complyd join community               join the public community fleet
+//   complyd join <fleet> --code <code>   join a private fleet
+//   complyd scan [path]                  offline scan + policy gate (CI friendly)
 //
-// The agent only reads dependency manifests and sends package names and versions.
-// It opens no ports and never executes instructions from the server.
+// Privacy: the agent reads dependency lockfiles/manifests only and uploads package
+// names + versions, the project folder name and a one-way hash of its path. Full
+// paths, file contents, environment variables and hostnames (on the community fleet)
+// never leave the machine. It opens no ports and never executes server instructions.
 
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseProject, SUPPORTED_MANIFESTS } from "../core/manifests.js";
 import { scanPackages } from "../core/osv.js";
 import { fetchKev, fetchEpss, applyIntel } from "../core/intel.js";
-import { resolvePolicy, evaluateGate, slaStatus } from "../core/policy.js";
+import { resolvePolicy, evaluateGate } from "../core/policy.js";
 import { enrichFinding, sortFindings } from "../core/compliance.js";
-import { toSarif, toCycloneDx, toPoamCsv, TOOL } from "../core/reports.js";
-import { verifyPack, sha256 } from "../core/evidence.js";
+import { TOOL } from "../core/reports.js";
 
 const VERSION = TOOL.version;
+const DEFAULT_CLOUD = process.env.COMPLYD_CLOUD || "https://complyd-ded.vercel.app";
 const HOME = process.env.COMPLYD_HOME || (process.platform === "win32" && process.env.APPDATA ? path.join(process.env.APPDATA, "complyd") : path.join(os.homedir(), ".complyd"));
 const CONFIG = path.join(HOME, "config.json");
-const STATE = path.join(HOME, "state.json");
-const IGNORE = new Set(["node_modules", ".git", ".hg", ".svn", "dist", "build", "out", ".next", ".nuxt", "coverage", ".venv", "venv", "env", "__pycache__", ".tox", "target", "vendor", ".terraform", ".cache"]);
+const IGNORE = new Set(["node_modules", ".git", ".hg", "dist", "build", "out", ".next", ".nuxt", "coverage", ".venv", "venv", "env", "__pycache__", ".tox", "target", "vendor", ".terraform", ".cache"]);
 const MAX_FILE = 20 * 1024 * 1024;
-const MAX_DEPTH = 8;
 
-const color = process.stdout.isTTY && !process.env.NO_COLOR;
-const c = (code, s) => (color ? `\x1b[${code}m${s}\x1b[0m` : s);
-const red = (s) => c("31", s);
-const green = (s) => c("32", s);
-const yellow = (s) => c("33", s);
-const dim = (s) => c("2", s);
-const bold = (s) => c("1", s);
-
-// ---------- args ----------
+const tty = process.stdout.isTTY && !process.env.NO_COLOR;
+const paint = (code) => (s) => (tty ? `\x1b[${code}m${s}\x1b[0m` : String(s));
+const [red, green, yellow, dim, bold] = ["31", "32", "33", "2", "1"].map(paint);
+const sha = (s) => createHash("sha256").update(s).digest("hex");
 
 function parseArgs(argv) {
   const out = { _: [] };
@@ -59,7 +50,7 @@ function parseArgs(argv) {
 
 // ---------- discovery ----------
 
-export function discoverProjects(roots, { maxDepth = MAX_DEPTH } = {}) {
+export function discoverProjects(roots, { maxDepth = 6 } = {}) {
   const projects = [];
   const visit = (dir, depth) => {
     let entries;
@@ -70,245 +61,28 @@ export function discoverProjects(roots, { maxDepth = MAX_DEPTH } = {}) {
     }
     const files = {};
     for (const e of entries) {
-      if (e.isFile() && SUPPORTED_MANIFESTS.includes(e.name)) {
+      if (!e.isFile() || !SUPPORTED_MANIFESTS.includes(e.name)) continue;
+      try {
         const full = path.join(dir, e.name);
-        try {
-          if (fs.statSync(full).size <= MAX_FILE) files[e.name] = fs.readFileSync(full, "utf8");
-        } catch {
-          /* unreadable file: skip */
-        }
+        if (fs.statSync(full).size <= MAX_FILE) files[e.name] = fs.readFileSync(full, "utf8");
+      } catch {
+        /* unreadable: skip */
       }
     }
     if (Object.keys(files).length) {
       const parsed = parseProject(files);
       if (parsed.packages.length || parsed.errors.length) {
-        projects.push({
-          root: dir,
-          name: projectName(dir, files),
-          manifests: parsed.manifests,
-          packages: parsed.packages,
-          errors: parsed.errors,
-          digests: Object.fromEntries(Object.entries(files).map(([n, t]) => [n, sha256(t)])),
-          texts: files,
-        });
+        projects.push({ root: dir, root_id: sha(path.resolve(dir).toLowerCase()).slice(0, 32), name: path.basename(dir), manifests: parsed.manifests, packages: parsed.packages, errors: parsed.errors });
       }
     }
     if (depth >= maxDepth) return;
-    for (const e of entries) {
-      if (e.isDirectory() && !IGNORE.has(e.name) && !e.name.startsWith(".")) visit(path.join(dir, e.name), depth + 1);
-    }
+    for (const e of entries) if (e.isDirectory() && !IGNORE.has(e.name) && !e.name.startsWith(".")) visit(path.join(dir, e.name), depth + 1);
   };
   for (const r of roots) visit(path.resolve(r), 0);
   return projects;
 }
 
-function projectName(dir, files) {
-  try {
-    if (files["package.json"]) return JSON.parse(files["package.json"]).name || path.basename(dir);
-  } catch {
-    /* fall back to directory name */
-  }
-  return path.basename(dir);
-}
-
-function manifestLines(projects, base) {
-  const lines = {};
-  for (const p of projects) {
-    for (const [name, text] of Object.entries(p.texts)) {
-      const rel = path.relative(base, path.join(p.root, name)) || name;
-      const rows = text.split(/\r?\n/);
-      for (const pkg of p.packages.filter((x) => x.manifest === name)) {
-        const short = pkg.ecosystem === "Maven" ? pkg.name.split(":")[1] : pkg.name;
-        const needle = [`"node_modules/${pkg.name}"`, `"${pkg.name}"`, `<artifactId>${short}</artifactId>`, `${pkg.name} `, `${pkg.name}==`, `name = "${pkg.name}"`];
-        const idx = rows.findIndex((r) => needle.some((n) => r.includes(n)));
-        if (idx >= 0) lines[`${rel.replace(/\\/g, "/")}#${pkg.name}`] = idx + 1;
-      }
-    }
-  }
-  return lines;
-}
-
-// ---------- scan (CI / pre-deployment) ----------
-
-function loadPolicy(arg) {
-  if (!arg) return resolvePolicy();
-  if (fs.existsSync(arg)) return resolvePolicy(JSON.parse(fs.readFileSync(arg, "utf8")));
-  return resolvePolicy(arg);
-}
-
-function gitCommit(cwd) {
-  if (process.env.GITHUB_SHA) return process.env.GITHUB_SHA;
-  try {
-    return execFileSync("git", ["rev-parse", "HEAD"], { cwd, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
-  } catch {
-    return null;
-  }
-}
-
-async function cmdScan(args) {
-  const target = path.resolve(args._[1] || ".");
-  if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) throw new Error(`scan target is not a directory: ${target}`);
-  const policy = loadPolicy(args.policy);
-  const now = Date.now();
-  const projects = discoverProjects([target]);
-  if (!args.quiet) console.error(dim(`complyd ${VERSION}: ${projects.length} project(s) under ${target}, policy ${policy.id}`));
-
-  const all = projects.flatMap((p) => p.packages.map((k) => ({ ...k, project: p.root })));
-  const scan = await scanPackages(all, {});
-  let kevMeta = null;
-  let intel = { kev: {}, epss: {} };
-  const intelErrors = [];
-  if (!args["no-intel"]) {
-    try {
-      const catalog = await fetchKev();
-      intel.kev = catalog.entries;
-      kevMeta = { catalog_version: catalog.catalog_version, released: catalog.released };
-    } catch (e) {
-      // The KEV rule cannot be evaluated without the catalog: fail closed, not open.
-      if (policy.gate.fail_on_kev) intelErrors.push(e.message);
-      else console.error(yellow(`warning: ${e.message}`));
-    }
-    try {
-      intel.epss = await fetchEpss(scan.findings.flatMap((f) => f.cves));
-    } catch (e) {
-      console.error(yellow(`warning: EPSS unavailable (${e.message})`));
-    }
-  }
-
-  // Expand per-project findings (scanPackages dedupes packages across projects).
-  const findings = [];
-  for (const p of projects) {
-    for (const hit of scan.findings) {
-      const pkg = p.packages.find((k) => k.ecosystem === hit.package.ecosystem && k.name === hit.package.name && k.version === hit.package.version);
-      if (!pkg) continue;
-      const rel = path.relative(target, path.join(p.root, pkg.manifest || p.manifests[0])).replace(/\\/g, "/");
-      findings.push({
-        ...hit,
-        id: `${rel}#${hit.package.name}@${hit.package.version}#${hit.advisory_id}`,
-        status: "open",
-        first_seen: new Date(now).toISOString(),
-        project: path.relative(target, p.root).replace(/\\/g, "/") || ".",
-        location: rel,
-        package: { ...hit.package, resolved: pkg.resolved, direct: pkg.direct, dev: pkg.dev, manifest: pkg.manifest },
-      });
-    }
-  }
-  const enriched = sortFindings(applyIntel(findings, intel).map((f) => enrichFinding(f, policy, now)));
-  const scanErrors = [...scan.errors, ...intelErrors, ...projects.flatMap((p) => p.errors)];
-  const incomplete = scanErrors.length > 0;
-  const gate = evaluateGate(enriched, policy, now);
-  // An incomplete scan is a gate failure in the report too, so the JSON evidence, the
-  // exit code and the OPA decision all agree.
-  if (incomplete) {
-    gate.violations.unshift({ rule: "scan_incomplete", message: "scan incomplete: failing closed" });
-    gate.pass = false;
-  }
-
-  const report = {
-    schema: "complyd.scan/v1",
-    generated_at: new Date(now).toISOString(),
-    provenance: {
-      scanner: { name: TOOL.name, version: VERSION },
-      commit: gitCommit(target),
-      target: path.basename(target),
-      policy: { id: policy.id, sha256: sha256(JSON.stringify(policy)) },
-      advisories: { source: "OSV.dev", queried_at: scan.advisories_snapshot_at, kev_catalog: kevMeta },
-      manifests: projects.flatMap((p) => Object.entries(p.digests).map(([n, d]) => ({ path: path.relative(target, path.join(p.root, n)).replace(/\\/g, "/"), sha256: d }))),
-    },
-    scan: { status: incomplete ? "incomplete" : "complete", projects: projects.length, packages: all.length, errors: scanErrors },
-    policy,
-    gate: {
-      ...gate,
-      rationale: {
-        severity: `Policy blocks open findings at: ${policy.gate.fail_on_severity.join(", ")}.`,
-        kev: "Known-exploited vulnerabilities (CISA KEV) are actively exploited and must not ship.",
-        malicious_package: "Known-malicious packages indicate supply-chain compromise.",
-        scan_incomplete: "Advisory lookups, the KEV catalog or manifest parsing failed; an unverified scan cannot pass.",
-        overdue: "Findings past their remediation timeline breach policy.",
-      },
-    },
-    findings: enriched.map((f) => ({
-      id: f.id,
-      advisory_id: f.advisory_id,
-      display_id: f.display_id,
-      ids: f.ids,
-      summary: f.summary,
-      severity: f.severity,
-      cvss_score: f.cvss_score,
-      severity_source: f.severity_source,
-      kev: f.kev,
-      epss: f.epss,
-      malicious: f.malicious,
-      priority: f.priority,
-      status: f.status,
-      package: f.package,
-      project: f.project,
-      location: f.location,
-      fixed_version: f.fixed_version,
-      first_seen: f.first_seen,
-      due_at: f.sla.due_at,
-      sla_state: f.sla.state,
-      controls: f.controls,
-      url: f.url,
-    })),
-  };
-
-  if (args.json) writeOut(args.json, JSON.stringify(report, null, 2));
-  if (args.sarif) writeOut(args.sarif, JSON.stringify(toSarif(enriched, { manifestLines: manifestLines(projects, target) }), null, 2));
-  if (args.sbom) {
-    const pkgs = new Map(all.map((p) => [`${p.ecosystem}:${p.name}@${p.version}`, p]));
-    writeOut(args.sbom, JSON.stringify(toCycloneDx({ name: path.basename(target), packages: [...pkgs.values()], findings: enriched }), null, 2));
-  }
-  if (args.poam) writeOut(args.poam, toPoamCsv(enriched, { assets: {} }));
-  if (args["opa-data"]) writeOut(args["opa-data"], JSON.stringify({ complyd: { policy } }, null, 2));
-  if (args.summary || process.env.GITHUB_STEP_SUMMARY) writeSummary(args.summary || process.env.GITHUB_STEP_SUMMARY, report);
-
-  if (!args.quiet) printReport(report);
-  const enforce = args["no-fail"] ? false : true;
-  if (incomplete && enforce) {
-    console.error(red("scan incomplete: failing closed (advisory lookups failed or manifests could not be parsed)"));
-    process.exitCode = 2;
-  } else if (!gate.pass && enforce) process.exitCode = 1;
-}
-
-function writeOut(file, text) {
-  fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
-  fs.writeFileSync(file, text);
-}
-
-function printReport(r) {
-  const sev = { critical: red, high: red, medium: yellow, low: dim };
-  console.log();
-  if (r.findings.length === 0) console.log(green("No known vulnerabilities in scanned dependencies."));
-  for (const f of r.findings.slice(0, 50)) {
-    const tag = f.kev ? red(" KEV") : f.malicious ? red(" MALICIOUS") : "";
-    console.log(`${(sev[f.severity] || dim)(f.severity.padEnd(8))} ${f.priority} ${bold(f.display_id.padEnd(20))} ${f.package.name}@${f.package.version}${f.fixed_version ? dim(` -> ${f.fixed_version}`) : ""}${tag}  ${dim(f.location)}`);
-  }
-  if (r.findings.length > 50) console.log(dim(`... ${r.findings.length - 50} more (see --json)`));
-  console.log();
-  console.log(`${r.scan.packages} packages, ${r.findings.length} findings, scan ${r.scan.status}`);
-  if (r.gate.pass) console.log(green(`gate: PASS (policy ${r.policy.id})`));
-  else {
-    console.log(red(`gate: FAIL - ${r.gate.violations.length} violation(s) under policy ${r.policy.id}`));
-    const rules = [...new Set(r.gate.violations.map((v) => v.rule))];
-    for (const rule of rules) console.log(red(`  ${rule}: ${r.gate.violations.filter((v) => v.rule === rule).length}`) + dim(`  (${r.gate.rationale[rule]})`));
-  }
-}
-
-function writeSummary(file, r) {
-  const rows = r.findings.slice(0, 25).map((f) => `| ${f.severity} | ${f.priority} | [${f.display_id}](${f.url}) | \`${f.package.name}@${f.package.version}\` | ${f.fixed_version || "none"} | ${f.kev ? "yes" : ""} | ${(f.controls["nist-800-53"] || []).join(", ")} |`);
-  const md = [
-    `## complyd compliance gate: ${r.gate.pass ? "PASS" : "FAIL"}`,
-    "",
-    `Policy \`${r.policy.id}\` · ${r.scan.packages} packages · ${r.findings.length} findings · scan ${r.scan.status} · commit \`${(r.provenance.commit || "n/a").slice(0, 12)}\``,
-    "",
-    r.findings.length ? "| Severity | Priority | Advisory | Package | Fix | KEV | NIST 800-53 |\n|---|---|---|---|---|---|---|\n" + rows.join("\n") : "No known vulnerabilities.",
-    "",
-  ].join("\n");
-  fs.appendFileSync(file, md);
-}
-
-// ---------- agent ----------
+// ---------- cloud ----------
 
 function readConfig() {
   try {
@@ -322,27 +96,16 @@ function writeConfig(cfg) {
   fs.mkdirSync(HOME, { recursive: true });
   fs.writeFileSync(CONFIG, JSON.stringify(cfg, null, 2), { mode: 0o600 });
   try {
-    fs.chmodSync(CONFIG, 0o600); // enforce even if the file already existed
+    fs.chmodSync(CONFIG, 0o600);
   } catch {
     /* not supported on this platform */
   }
 }
 
-function writeState(patch) {
-  let s = {};
-  try {
-    s = JSON.parse(fs.readFileSync(STATE, "utf8"));
-  } catch {
-    /* first run */
-  }
-  fs.mkdirSync(HOME, { recursive: true });
-  fs.writeFileSync(STATE, JSON.stringify({ ...s, ...patch }, null, 2));
-}
-
-async function api(cfg, method, route, body) {
-  const res = await fetch(`${cfg.cloud.replace(/\/$/, "")}/api${route}`, {
+async function api(cloud, token, method, route, body) {
+  const res = await fetch(`${cloud.replace(/\/$/, "")}/api${route}`, {
     method,
-    headers: { "content-type": "application/json", ...(cfg.agent_token ? { authorization: `Bearer ${cfg.agent_token}` } : {}) },
+    headers: { "content-type": "application/json", "user-agent": `complyd-agent/${VERSION}`, ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const json = await res.json().catch(() => ({}));
@@ -350,185 +113,190 @@ async function api(cfg, method, route, body) {
   return json;
 }
 
-async function cmdSetup(args) {
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const ask = async (q, def) => (args.yes ? def : (await rl.question(`${q}${def ? dim(` [${def}]`) : ""}: `)).trim() || def);
-  try {
-    const existing = readConfig() || {};
-    const cloud = String(args.cloud || (await ask("complyd cloud URL", existing.cloud || "http://127.0.0.1:8787"))).replace(/\/$/, "");
-    const u = new URL(cloud);
-    if (u.protocol !== "https:" && !["127.0.0.1", "localhost", "::1"].includes(u.hostname)) {
-      throw new Error("refusing to send an agent token over plain HTTP to a remote host; use https://");
-    }
-    const defaults = [path.join(os.homedir(), "projects"), path.join(os.homedir(), "src"), path.join(os.homedir(), "source")].filter((d) => fs.existsSync(d));
-    const rootsIn = args.roots || (await ask("Folders to monitor (separate with ;)", (existing.roots || defaults).join(";") || process.cwd()));
-    const roots = String(rootsIn).split(";").map((r) => path.resolve(r.trim())).filter(Boolean);
-    const enrollmentToken = args.token || process.env.COMPLYD_ENROLLMENT_TOKEN || (args.yes ? "" : await ask("Enrollment token (leave empty if the server does not require one)", ""));
-    const owner = args.owner || (await ask("Owner / team (optional)", os.userInfo().username));
-    const res = await api({ cloud }, "POST", "/agent/enroll", { hostname: os.hostname(), os: process.platform, owner, agent_version: VERSION, enrollment_token: enrollmentToken || undefined });
-    writeConfig({ cloud, machine_id: res.machine_id, agent_token: res.agent_token, roots, enrolled_at: new Date().toISOString() });
-    console.log(green(`Enrolled ${os.hostname()} as ${res.machine_id}.`));
-    console.log(`Config saved to ${CONFIG} (contains the agent token; keep it private).`);
-    console.log(`Start monitoring with: ${bold("complyd start")}`);
-  } finally {
-    rl.close();
+function checkCloud(cloud) {
+  const u = new URL(cloud);
+  if (u.protocol !== "https:" && !["127.0.0.1", "localhost", "::1"].includes(u.hostname)) {
+    throw new Error("refusing to send credentials over plain HTTP to a remote host; use https://");
   }
 }
 
-async function sendInventory(cfg, projects) {
-  const payload = projects.map((p) => ({ root: p.root, name: p.name, manifests: p.manifests, packages: p.packages, errors: p.errors || [], removed: Boolean(p.removed) }));
-  for (let i = 0; i < payload.length; i += 25) await api(cfg, "POST", "/agent/inventory", { projects: payload.slice(i, i + 25) });
+async function upload(cfg, projects) {
+  const payload = projects.map((p) => ({ root_id: p.root_id, name: p.name, manifests: p.manifests, packages: p.packages, errors: p.errors, removed: Boolean(p.removed) }));
+  const results = [];
+  for (let i = 0; i < payload.length; i += 20) {
+    const r = await api(cfg.cloud, cfg.agent_token, "POST", "/agent/inventory", { projects: payload.slice(i, i + 20) });
+    results.push(...r.results);
+  }
+  return results;
 }
 
-async function cmdStart(args) {
-  const cfg = readConfig();
-  if (!cfg?.agent_token) throw new Error("not enrolled: run `complyd setup` first");
-  const intervalMin = Number(args.interval || 15);
-  const sent = new Map();
-  console.log(`complyd agent ${VERSION} monitoring ${cfg.roots.join(", ")} -> ${cfg.cloud}`);
+function summarize(projects, results) {
+  const totals = results.reduce((a, r) => ({ findings: a.findings + (r.findings || 0), resolved: a.resolved + (r.resolved || 0) }), { findings: 0, resolved: 0 });
+  const pkgs = projects.reduce((a, p) => a + p.packages.length, 0);
+  console.log(`  ${projects.length} project(s), ${pkgs} packages scanned, ${bold(totals.findings)} open finding(s)${totals.resolved ? `, ${green(`${totals.resolved} resolved`)}` : ""}`);
+  for (const r of results.filter((x) => x.status !== "complete")) console.log(yellow(`  ! ${r.status}: ${(r.errors || [r.error]).filter(Boolean).join("; ")}`));
+}
 
-  const heartbeat = async () => {
-    try {
-      await api(cfg, "POST", "/agent/heartbeat", { agent_version: VERSION, projects: sent.size });
-      writeState({ last_heartbeat_at: new Date().toISOString(), last_error: null });
-    } catch (e) {
-      writeState({ last_error: `heartbeat: ${e.message}` });
-      console.error(yellow(`heartbeat failed: ${e.message}`));
-    }
-  };
-  let running = false;
-  let lastFull = 0;
-  const FULL_RESEND_MS = 12 * 3600000; // keep inventory fresh server-side even if unchanged
-  const inventory = async (reason) => {
-    if (running) return;
-    running = true;
+async function cmdJoin(args) {
+  const fleet = String(args._[1] || "").toLowerCase();
+  if (!fleet) throw new Error("usage: complyd join <fleet> [--code CODE] [--path DIR] [--label NAME] [--watch]");
+  const cloud = String(args.cloud || DEFAULT_CLOUD).replace(/\/$/, "");
+  checkCloud(cloud);
+  const roots = String(args.path || process.cwd()).split(";").map((r) => path.resolve(r.trim()));
+  const projects = discoverProjects(roots);
+
+  console.log(bold(`complyd ${VERSION}`) + dim(` -> ${cloud}`));
+  console.log(`  scanning ${roots.join(", ")}: ${projects.length} project(s) found`);
+  console.log(dim("  uploads only: package names + versions, folder name, hashed path. Nothing else leaves this machine."));
+  if (!projects.length) console.log(yellow("  no supported lockfiles here (package-lock.json, requirements.txt, poetry.lock, uv.lock, Pipfile.lock, go.mod, pom.xml). Use --path to point at your code."));
+
+  const joined = await api(cloud, null, "POST", "/agent/join", {
+    fleet,
+    join_code: args.code || process.env.COMPLYD_JOIN_CODE || undefined,
+    label: args.label || undefined,
+    hostname: os.hostname(),
+    os: process.platform,
+    agent_version: VERSION,
+  });
+  const cfg = { cloud, fleet: joined.fleet.slug, machine_id: joined.machine_id, label: joined.label, agent_token: joined.agent_token, roots, dashboard_url: joined.dashboard_url, joined_at: new Date().toISOString() };
+  writeConfig(cfg);
+  console.log(green(`  joined "${joined.fleet.name}" as ${joined.label}`));
+
+  if (projects.length) summarize(projects, await upload(cfg, projects));
+  console.log(`\n  dashboard: ${bold(joined.dashboard_url)}`);
+  console.log(dim(`  config saved to ${CONFIG}. Re-scan anytime: complyd sync   (keep watching: complyd sync --watch)`));
+  if (args.watch) await watch(cfg, args);
+}
+
+async function cmdSync(args) {
+  const cfg = readConfig();
+  if (!cfg?.agent_token) throw new Error("not joined yet: run `complyd join community` first");
+  const projects = discoverProjects(cfg.roots);
+  summarize(projects, await upload(cfg, projects));
+  console.log(`  dashboard: ${cfg.dashboard_url}`);
+  if (args.watch) await watch(cfg, args);
+}
+
+async function watch(cfg, args) {
+  const minutes = Math.max(5, Number(args.interval || 15));
+  let last = new Map(discoverProjects(cfg.roots).map((p) => [p.root_id, sha(JSON.stringify(p.packages))]));
+  console.log(dim(`  watching: heartbeat every minute, rescan every ${minutes} min (Ctrl+C to stop)`));
+  setInterval(() => api(cfg.cloud, cfg.agent_token, "POST", "/agent/heartbeat", { agent_version: VERSION }).catch((e) => console.error(yellow(`heartbeat failed: ${e.message}`))), 60000);
+  setInterval(async () => {
     try {
       const projects = discoverProjects(cfg.roots);
-      const full = Date.now() - lastFull > FULL_RESEND_MS;
-      const changed = projects.filter((p) => {
-        const h = sha256(JSON.stringify([p.packages, p.errors]));
-        if (!full && sent.get(p.root) === h && !p.errors.length) return false;
-        sent.set(p.root, h);
-        return true;
-      });
-      // Projects that disappeared from the monitored folders are reported as removed.
-      const present = new Set(projects.map((p) => p.root));
-      for (const root of [...sent.keys()]) {
-        if (!present.has(root)) {
-          changed.push({ root, name: path.basename(root), manifests: [], packages: [], errors: [], removed: true });
-          sent.delete(root);
-        }
-      }
-      if (full) lastFull = Date.now();
+      const now = new Map(projects.map((p) => [p.root_id, sha(JSON.stringify(p.packages))]));
+      const changed = projects.filter((p) => last.get(p.root_id) !== now.get(p.root_id) || p.errors.length);
+      for (const id of last.keys()) if (!now.has(id)) changed.push({ root_id: id, name: "removed", manifests: [], packages: [], errors: [], removed: true });
       if (changed.length) {
-        await sendInventory(cfg, changed);
-        console.log(`${new Date().toISOString()} ${reason}: sent ${changed.length}/${projects.length} project inventories`);
+        await upload(cfg, changed);
+        console.log(`${new Date().toISOString()} synced ${changed.length} changed project(s)`);
       }
-      writeState({ last_inventory_at: new Date().toISOString(), projects: projects.length });
+      last = now;
     } catch (e) {
-      for (const p of sent.keys()) sent.delete(p); // resend everything next time
-      writeState({ last_error: `inventory: ${e.message}` });
-      console.error(yellow(`inventory failed: ${e.message}`));
-    } finally {
-      running = false;
+      console.error(yellow(`sync failed: ${e.message}`));
     }
-  };
-
-  await heartbeat();
-  await inventory("startup");
-  setInterval(heartbeat, 60000 + Math.floor(Math.random() * 10000));
-  setInterval(() => inventory("scheduled"), intervalMin * 60000);
-  // React to manifest edits where recursive watching is supported (Windows/macOS).
-  if (process.platform !== "linux") {
-    let timer;
-    for (const root of cfg.roots) {
-      try {
-        fs.watch(root, { recursive: true }, (_e, file) => {
-          if (!file || !SUPPORTED_MANIFESTS.includes(path.basename(String(file)))) return;
-          clearTimeout(timer);
-          timer = setTimeout(() => inventory("manifest-change"), 2000);
-        });
-      } catch {
-        /* watching is best effort */
-      }
-    }
-  }
+  }, minutes * 60000);
+  await new Promise(() => {});
 }
 
-async function cmdStatus() {
+function cmdStatus() {
   const cfg = readConfig();
-  let state = {};
-  try {
-    state = JSON.parse(fs.readFileSync(STATE, "utf8"));
-  } catch {
-    /* no state yet */
-  }
-  if (!cfg) return console.log("Not enrolled. Run `complyd setup`.");
-  let reachable = "unknown";
-  try {
-    await api({ cloud: cfg.cloud }, "GET", "/health");
-    reachable = "ok";
-  } catch (e) {
-    reachable = e.message;
-  }
-  console.log(JSON.stringify({ machine_id: cfg.machine_id, cloud: cfg.cloud, cloud_reachable: reachable, roots: cfg.roots, enrolled_at: cfg.enrolled_at, ...state, config: CONFIG }, null, 2));
+  if (!cfg) return console.log("Not joined. Run: complyd join community");
+  const { agent_token: _t, ...safe } = cfg;
+  console.log(JSON.stringify({ ...safe, config: CONFIG }, null, 2));
 }
 
-async function cmdVerify(args) {
-  const file = args._[1];
-  if (!file) throw new Error("usage: complyd verify <evidence.json> [--key public.pem | --cloud URL]");
-  const pack = JSON.parse(fs.readFileSync(file, "utf8"));
-  let pem;
-  if (args.key) pem = fs.readFileSync(args.key, "utf8");
-  else if (args.cloud) pem = (await api({ cloud: String(args.cloud) }, "GET", "/reports/public-key")).pem;
-  else throw new Error("provide --key <public.pem> (obtained out of band) or --cloud <url>");
-  const r = verifyPack(pack, pem);
-  if (r.valid) console.log(green(`VALID: signed by ${r.key_id}, payload sha256 ${r.payload_sha256}`));
-  else {
-    console.log(red(`INVALID: ${r.reason}`));
-    process.exitCode = 1;
+function cmdLeave() {
+  if (fs.existsSync(CONFIG)) fs.rmSync(CONFIG);
+  console.log("Local config removed. Ask the fleet admin to remove this machine from the dashboard.");
+}
+
+// ---------- offline scan (CI) ----------
+
+async function cmdScan(args) {
+  const target = path.resolve(args._[1] || ".");
+  if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) throw new Error(`scan target is not a directory: ${target}`);
+  const policy = args.policy && fs.existsSync(args.policy) ? resolvePolicy(JSON.parse(fs.readFileSync(args.policy, "utf8"))) : resolvePolicy(args.policy || undefined);
+  const now = Date.now();
+  const projects = discoverProjects([target], { maxDepth: 8 });
+  const all = projects.flatMap((p) => p.packages);
+  const scan = await scanPackages(all, {});
+  const errors = [...scan.errors, ...projects.flatMap((p) => p.errors)];
+  const intel = { kev: {}, epss: {} };
+  try {
+    intel.kev = (await fetchKev()).entries;
+  } catch (e) {
+    if (policy.gate.fail_on_kev) errors.push(e.message); // KEV rule can't be evaluated: fail closed
   }
-  if (pack.signature?.ephemeral_key) console.log(yellow("note: signed with an ephemeral demo key; it changes on every server restart."));
+  try {
+    intel.epss = await fetchEpss(scan.findings.flatMap((f) => f.cves));
+  } catch {
+    /* optional */
+  }
+  const findings = [];
+  for (const p of projects) {
+    for (const hit of scan.findings) {
+      const pkg = p.packages.find((k) => k.ecosystem === hit.package.ecosystem && k.name === hit.package.name && k.version === hit.package.version);
+      if (!pkg) continue;
+      const location = path.relative(target, path.join(p.root, pkg.manifest || p.manifests[0])).replace(/\\/g, "/");
+      findings.push({ ...hit, id: `${location}#${pkg.name}@${pkg.version}#${hit.advisory_id}`, status: "open", first_seen: new Date(now).toISOString(), location, package: { ...hit.package, resolved: pkg.resolved, direct: pkg.direct, dev: pkg.dev } });
+    }
+  }
+  const enriched = sortFindings(applyIntel(findings, intel).map((f) => enrichFinding(f, policy, now)));
+  const gate = evaluateGate(enriched, policy, now);
+  if (errors.length) {
+    gate.pass = false;
+    gate.violations.unshift({ rule: "scan_incomplete", message: "scan incomplete: failing closed" });
+  }
+  const report = {
+    schema: "complyd.scan/v2",
+    generated_at: new Date(now).toISOString(),
+    scanner: { name: TOOL.name, version: VERSION },
+    policy: { id: policy.id, sha256: sha(JSON.stringify(policy)) },
+    scan: { status: errors.length ? "incomplete" : "complete", projects: projects.length, packages: all.length, errors },
+    gate,
+    findings: enriched.map((f) => ({ id: f.id, advisory: f.display_id, ids: f.ids, severity: f.severity, cvss: f.cvss_score, kev: Boolean(f.kev), malicious: f.malicious, priority: f.priority, package: f.package, location: f.location, fixed_version: f.fixed_version, due_at: f.sla.due_at, controls: f.controls, url: f.url })),
+  };
+  if (args.json) fs.writeFileSync(args.json, JSON.stringify(report, null, 2));
+  if (!args.quiet) {
+    for (const f of report.findings.slice(0, 40)) {
+      const sev = f.severity === "critical" || f.severity === "high" ? red : f.severity === "medium" ? yellow : dim;
+      console.log(`${sev(f.severity.padEnd(8))} ${f.priority} ${bold(f.advisory.padEnd(20))} ${f.package.name}@${f.package.version}${f.fixed_version ? dim(` -> ${f.fixed_version}`) : ""}${f.kev ? red(" KEV") : ""}${f.malicious ? red(" MALICIOUS") : ""}  ${dim(f.location)}`);
+    }
+    if (report.findings.length > 40) console.log(dim(`... ${report.findings.length - 40} more (use --json)`));
+    console.log(`\n${all.length} packages, ${report.findings.length} findings, scan ${report.scan.status}`);
+    console.log(gate.pass ? green(`gate: PASS (${policy.id})`) : red(`gate: FAIL - ${gate.violations.length} violation(s) (${policy.id})`));
+  }
+  if (errors.length) process.exitCode = 2;
+  else if (!gate.pass && !args["no-fail"]) process.exitCode = 1;
 }
 
 function usage() {
-  console.log(`complyd ${VERSION} - dependency compliance agent and CI gate
+  console.log(`complyd ${VERSION} - dependency compliance agent
 
-Usage:
-  complyd scan [path] [--policy fedramp-legacy|soc2|strict|policy.json]
-               [--json report.json] [--sarif out.sarif] [--sbom sbom.cdx.json]
-               [--poam poam.csv] [--opa-data data.json] [--summary file.md] [--no-fail] [--no-intel] [--quiet]
-  complyd setup [--cloud URL] [--roots "a;b"] [--token ENROLLMENT_TOKEN] [--yes]
-  complyd start [--interval minutes]
-  complyd status
-  complyd verify <evidence.json> (--key public.pem | --cloud URL)
+  complyd join community [--path DIR] [--label NAME] [--watch]
+  complyd join <fleet> --code <JOIN_CODE> [--path DIR] [--label NAME] [--watch]
+  complyd sync [--watch]          re-scan and upload using the saved config
+  complyd status | leave
+  complyd scan [DIR] [--policy fedramp-legacy|soc2|strict] [--json out.json] [--no-fail]
 
-Exit codes (scan): 0 gate passed, 1 gate failed, 2 scan incomplete (fails closed).`);
+  Dashboard: ${DEFAULT_CLOUD}/dashboard
+  Exit codes (scan): 0 pass, 1 gate failed, 2 scan incomplete`);
 }
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const cmd = args._[0];
   if (args.version || cmd === "version") return console.log(VERSION);
-  switch (cmd) {
-    case "scan":
-      return cmdScan(args);
-    case "setup":
-    case "enroll":
-      return cmdSetup(args);
-    case "start":
-      return cmdStart(args);
-    case "status":
-      return cmdStatus();
-    case "verify":
-      return cmdVerify(args);
-    default:
-      return usage();
-  }
+  const commands = { join: cmdJoin, sync: cmdSync, status: cmdStatus, leave: cmdLeave, scan: cmdScan };
+  return (commands[cmd] || usage)(args);
 }
 
-const invokedDirectly = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (invokedDirectly) {
+const self = fileURLToPath(import.meta.url);
+const invoked = process.argv[1] ? fs.realpathSync(path.resolve(process.argv[1])) : "";
+// The single-file build (npm package / installer) is always a CLI entry point.
+if (process.env.COMPLYD_BUNDLE === "1" || invoked === fs.realpathSync(self)) {
   main().catch((e) => {
     console.error(red(`error: ${e.message}`));
     process.exitCode = 2;

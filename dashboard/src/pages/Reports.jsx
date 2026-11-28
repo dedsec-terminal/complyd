@@ -1,79 +1,57 @@
 import { useEffect, useState } from "react";
-import { download, getJson, send } from "../api.js";
+import { download, get, post } from "../api.js";
 
-export default function Reports({ state }) {
+export default function Reports({ state, slug }) {
   const [key, setKey] = useState(null);
   const [verify, setVerify] = useState(null);
-  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
   useEffect(() => {
-    getJson("/reports/public-key").then(setKey).catch(() => {});
+    get("/reports/public-key").then(setKey).catch(() => {});
   }, []);
   const day = state.generated_at.slice(0, 10);
-  const get = async (path, name) => {
-    setBusy(name);
+  const grab = async (path, name) => {
+    setErr("");
     try {
       await download(path, name);
     } catch (e) {
-      window.alert(e.message);
-    } finally {
-      setBusy("");
+      setErr(e.message);
     }
   };
   const onFile = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const pack = JSON.parse(await file.text());
-      setVerify(await send("POST", "/reports/verify", pack));
-    } catch (err) {
-      setVerify({ valid: false, reason: err.message });
+      setVerify(await post("/reports/verify", JSON.parse(await file.text())));
+    } catch (ex) {
+      setVerify({ valid: false, reason: ex.message });
     }
   };
-
-  const open = state.findings.filter((f) => f.status !== "resolved").length;
   return (
     <div className="stack">
-      <div className="grid g3">
+      {err && <div className="err">{err}</div>}
+      <div className="grid g2">
         <div className="card">
-          <h2>POA&M (CSV)</h2>
-          <p className="hint">One row per open finding with controls, original detection date, scheduled completion, milestones, vendor dependency and deviation columns. Column names follow the legacy FedRAMP template (subset). Cells are protected against spreadsheet formula injection.</p>
-          <button className="btn primary" disabled={busy} onClick={() => get("/reports/poam.csv", `complyd-poam-${day}.csv`)}>Download POA&M ({open} items)</button>
+          <h2>POA&amp;M</h2>
+          <p className="hint">One row per open finding: controls, discovery date, scheduled completion, milestones, vendor dependency and deviation columns (legacy FedRAMP template names, subset). Spreadsheet-safe.</p>
+          <button className="btn solid" onClick={() => grab(`/fleets/${slug}/reports/poam.csv`, `complyd-poam-${slug}-${day}.csv`)}>download csv</button>
         </div>
         <div className="card">
-          <h2>Signed evidence pack (JSON)</h2>
-          <p className="hint">Check results, framework control status, findings with SLA state, remediation metrics and the audit-chain head, canonicalized (RFC 8785) and signed with Ed25519.</p>
-          <button className="btn primary" disabled={busy} onClick={() => get("/reports/evidence.json", `complyd-evidence-${day}.json`)}>Download evidence pack</button>
-        </div>
-        <div className="card">
-          <h2>SBOM (CycloneDX 1.5)</h2>
-          <p className="hint">Fleet-wide component inventory with package URLs and embedded vulnerability data. Per-project SBOMs are on the Inventory page.</p>
-          <button className="btn primary" disabled={busy} onClick={() => get("/reports/sbom.json", `sbom-fleet-${day}.cdx.json`)}>Download SBOM</button>
+          <h2>Signed evidence</h2>
+          <p className="hint">Check results, control status, findings with deadlines and fix-time metrics, signed with Ed25519 over canonical JSON. Hand it to an auditor and they can check nothing was edited.</p>
+          <button className="btn solid" onClick={() => grab(`/fleets/${slug}/reports/evidence.json`, `complyd-evidence-${slug}-${day}.json`)}>download json</button>
         </div>
       </div>
       <div className="grid g2">
         <div className="card">
-          <h2>Verify an evidence pack</h2>
-          <p className="hint">Upload a pack to check its signature against this deployment's key. Any edit to the file breaks the signature.</p>
-          <input type="file" accept="application/json,.json" onChange={onFile} aria-label="Evidence pack file" />
-          {verify && (
-            <div className={verify.valid ? "ok-box mt" : "error-box mt"}>
-              {verify.valid ? `✓ Valid: signed by ${verify.key_id}` : `✕ Invalid: ${verify.reason}`}
-            </div>
-          )}
-          <p className="note mt">Offline: <span className="mono">complyd verify evidence.json --key public.pem</span>. Get the key out of band so a compromised server cannot vouch for itself.</p>
+          <h2>Verify a pack</h2>
+          <p className="hint">Upload an evidence pack to check its signature. Any edit breaks it.</p>
+          <input type="file" accept=".json,application/json" onChange={onFile} aria-label="Evidence pack" />
+          {verify && <div className={`${verify.valid ? "ok" : "err"} mt`}>{verify.valid ? `✓ valid · signed by ${verify.key_id}` : `✕ invalid · ${verify.reason}`}</div>}
         </div>
         <div className="card">
           <h2>Signing key</h2>
-          <p className="hint">A valid signature proves the pack came from this deployment unmodified. It does not prove the findings are true.</p>
-          {key ? (
-            <>
-              <div className="mono" style={{ fontSize: 13 }}>{key.key_id}</div>
-              {key.ephemeral && <div className="badge b-warn mt">ephemeral demo key: rotates on restart</div>}
-              <pre className="code mt" style={{ fontSize: 11 }}>{key.pem}</pre>
-            </>
-          ) : (
-            <p className="note">Loading…</p>
-          )}
+          <p className="hint">A valid signature proves the pack came from this server unmodified. The findings themselves are self-reported by agents.</p>
+          {key ? <><div className="strong">{key.key_id}</div><pre className="code mt" style={{ fontSize: "0.7rem" }}>{key.pem}</pre></> : <p className="sub">loading…</p>}
         </div>
       </div>
     </div>

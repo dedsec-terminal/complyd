@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 6 * * 1" # weekly: new advisories can fail an unchanged repo
 permissions:
   contents: read
 jobs:
@@ -19,3 +21,15 @@ jobs:
       - run: npm run build
         env:
           COMPLYD_SKIP_SNAPSHOT: "1"
+      - name: Dependency gate on this repository (dogfooding)
+        run: node agent/complyd.js scan . --policy policy/complyd.policy.json --json complyd-report.json
+      - name: Gate self-test (a known-vulnerable fixture must fail with exit 1)
+        run: |
+          node scripts/make-fixture.mjs "$RUNNER_TEMP/fixture"
+          set +e; node agent/complyd.js scan "$RUNNER_TEMP/fixture" --quiet; code=$?; set -e
+          echo "exit code: $code"; test "$code" -eq 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: complyd-report
+          path: complyd-report.json

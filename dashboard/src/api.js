@@ -1,50 +1,62 @@
-// Thin API client. The admin token (if any) lives in sessionStorage only for this tab.
-const TOKEN_KEY = "complyd.admin";
+// API client. Fleet admin keys are kept per fleet in this browser only (localStorage),
+// sent as a bearer header, never in URLs.
+const KEYS = "complyd.fleets";
 
-export function getToken() {
+function readKeys() {
   try {
-    return sessionStorage.getItem(TOKEN_KEY) || "";
+    return JSON.parse(localStorage.getItem(KEYS) || "{}");
   } catch {
-    return "";
+    return {};
   }
 }
-export function setToken(t) {
+export function myFleets() {
+  return Object.entries(readKeys()).map(([slug, v]) => ({ slug, name: v.name, created_at: v.created_at }));
+}
+export function adminKey(slug) {
+  return readKeys()[slug]?.key || "";
+}
+export function saveFleet(slug, info) {
   try {
-    if (t) sessionStorage.setItem(TOKEN_KEY, t);
-    else sessionStorage.removeItem(TOKEN_KEY);
+    const all = readKeys();
+    all[slug] = { ...(all[slug] || {}), ...info };
+    localStorage.setItem(KEYS, JSON.stringify(all));
   } catch {
-    /* storage unavailable */
+    /* storage unavailable: key must be copied manually */
+  }
+}
+export function forgetFleet(slug) {
+  try {
+    const all = readKeys();
+    delete all[slug];
+    localStorage.setItem(KEYS, JSON.stringify(all));
+  } catch {
+    /* ignore */
   }
 }
 
-function headers(extra = {}) {
-  const t = getToken();
-  return { accept: "application/json", ...(t ? { authorization: `Bearer ${t}` } : {}), ...extra };
+async function call(method, path, { body, slug } = {}) {
+  const key = slug ? adminKey(slug) : "";
+  const res = await fetch(`/api${path}`, {
+    method,
+    headers: { accept: "application/json", ...(body ? { "content-type": "application/json" } : {}), ...(key ? { authorization: `Bearer ${key}` } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(json.error || `HTTP ${res.status}`), { body: json, status: res.status });
+  return json;
 }
+export const get = (path, opts) => call("GET", path, opts);
+export const post = (path, body, opts = {}) => call("POST", path, { ...opts, body: body || {} });
+export const del = (path, opts) => call("DELETE", path, opts);
 
-export async function getJson(path) {
-  const res = await fetch(`/api${path}`, { headers: headers() });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(body.error || `HTTP ${res.status}`), { body });
-  return body;
-}
-
-export async function send(method, path, data) {
-  const res = await fetch(`/api${path}`, { method, headers: headers({ "content-type": "application/json" }), body: data === undefined ? undefined : JSON.stringify(data) });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(body.error || `HTTP ${res.status}`), { body });
-  return body;
-}
-
-// Authenticated download (keeps the token out of URLs).
 export async function download(path, filename) {
-  const res = await fetch(`/api${path}`, { headers: headers() });
-  if (!res.ok) throw new Error(`download failed: HTTP ${res.status}`);
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
+  const res = await fetch(`/api${path}`);
+  if (!res.ok) {
+    const j = await res.json().catch(() => ({}));
+    throw new Error(j.error || `download failed (HTTP ${res.status})`);
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement("a"), { href: url, download: filename });
   document.body.appendChild(a);
   a.click();
   a.remove();

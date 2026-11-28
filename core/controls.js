@@ -49,8 +49,6 @@ export const CONTROLS = {
     "CA-5": { title: "Plan of Action and Milestones", manual: "AO review and monthly submission; milestone change history." },
     "CA-7": { title: "Continuous Monitoring", manual: "Monitoring strategy, metrics, frequencies and reporting to officials." },
     "RA-7": { title: "Risk Response", manual: "Organizational risk tolerance and governance of risk decisions." },
-    "AU-3": { title: "Content of Audit Records", manual: "Audit records for the rest of the system boundary." },
-    "AU-12": { title: "Audit Record Generation", manual: "Event selection across all system components." },
   },
   fedramp: {
     "RA-5": { title: "Vulnerability Monitoring and Scanning", manual: "Monthly authenticated OS/infrastructure, web-app and database scans; 3PAO assessment." },
@@ -62,7 +60,6 @@ export const CONTROLS = {
     "CA-5": { title: "Plan of Action and Milestones", manual: "Monthly POA&M submission using the official template; deviation requests approved by the AO." },
     "CA-7": { title: "Continuous Monitoring", manual: "ConMon deliverables and annual assessment." },
     "RA-7": { title: "Risk Response", manual: "Deviation requests (risk adjustments, false positives, operational requirements) approved by the AO." },
-    "AU-12": { title: "Audit Record Generation", manual: "Event logging across the boundary." },
   },
   soc2: {
     "CC3.2": { title: "Risk identification and analysis", manual: "Entity-level risk assessment covering fraud, change and vendors." },
@@ -77,7 +74,6 @@ export const CONTROLS = {
     "A.5.21": { title: "Managing information security in the ICT supply chain", manual: "Supplier agreements and acquisition processes." },
     "A.8.7": { title: "Protection against malware", manual: "Endpoint anti-malware, user awareness." },
     "A.8.8": { title: "Management of technical vulnerabilities", manual: "Roles, asset coverage beyond dependencies, patch testing." },
-    "A.8.15": { title: "Logging", manual: "Log protection and review across systems." },
   },
 };
 
@@ -186,16 +182,6 @@ export const CHECKS = [
       { fw: "nist-800-53", controls: ["CA-5"], scope: "POA&M-style records for dependency findings." },
       { fw: "fedramp", controls: ["CA-5"], scope: "POA&M-style export (subset of the legacy template columns)." },
       { fw: "soc2", controls: ["CC4.2"], scope: "Deficiencies communicated with owners and dates." },
-    ],
-  },
-  {
-    id: "audit-chain-intact",
-    title: "Audit trail chain verifies",
-    description: "Hash chain over audit events verifies end to end. Tamper-evident only; AU-9 protection is not claimed.",
-    maps: [
-      { fw: "nist-800-53", controls: ["AU-3", "AU-12"], scope: "Audit records for complyd's own security-relevant actions." },
-      { fw: "fedramp", controls: ["AU-12"], scope: "complyd application events." },
-      { fw: "iso27001", controls: ["A.8.15"], scope: "Application event logging with integrity verification." },
     ],
   },
 ];

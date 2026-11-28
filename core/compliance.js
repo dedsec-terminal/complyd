@@ -48,10 +48,10 @@ function result(status, summary, evidence = {}) {
 }
 
 /**
- * ctx: { now, policy, machines, projects, findings (enriched), advisories_synced_at, audit: { verified, count, head } }
+ * ctx: { now, policy, machines, projects, findings (enriched), advisories_synced_at }
  */
 export function evaluateChecks(ctx) {
-  const { now, policy, machines, projects, findings, audit } = ctx;
+  const { now, policy, machines, projects, findings } = ctx;
   const open = findings.filter((f) => f.status !== "resolved");
   const unexcepted = open.filter((f) => !f.exception_active || f.exception?.type === "operational_requirement");
   const run = {
@@ -138,12 +138,6 @@ export function evaluateChecks(ctx) {
       return missing.length
         ? result("fail", `${missing.length} open findings lack detection or completion dates.`)
         : result("pass", `${open.length}/${open.length} open findings have detection date, scheduled completion and milestones.`);
-    },
-    "audit-chain-intact"() {
-      if (!audit || !audit.count) return result("unknown", "No audit events recorded.");
-      return audit.verified
-        ? result("pass", `${audit.count} audit events; hash chain verifies.`, { head: audit.head })
-        : result("fail", `Audit chain broken at event #${audit.broken_at}.`, { head: audit.head });
     },
   };
 

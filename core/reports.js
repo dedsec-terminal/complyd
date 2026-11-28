@@ -1,7 +1,7 @@
 // Report generators: POA&M-style CSV, CycloneDX 1.5 SBOM, SARIF 2.1.0, and
 // RFC 8785-style canonical JSON for signing evidence packs.
 
-export const TOOL = { name: "complyd", version: "1.0.0", uri: "https://github.com/dedsec-terminal/complyd" };
+export const TOOL = { name: "complyd", version: "1.1.0", uri: "https://github.com/dedsec-terminal/complyd" };
 
 // ---------- canonical JSON (RFC 8785 JCS subset: sorted keys, no whitespace) ----------
 

@@ -1,35 +1,22 @@
 import { useState } from "react";
 
 export const SEV = ["critical", "high", "medium", "low"];
-export const SEV_COLOR = { critical: "var(--critical)", high: "var(--serious)", medium: "var(--warning)", low: "var(--neutral)" };
-export const SLA_META = {
-  overdue: { label: "Overdue", color: "var(--critical)", cls: "b-fail" },
-  due_soon: { label: "Due soon", color: "var(--warning)", cls: "b-warn" },
-  on_track: { label: "On track", color: "var(--good)", cls: "b-pass" },
-  excepted: { label: "Excepted", color: "var(--neutral)", cls: "b-unknown" },
-  met: { label: "Met", color: "var(--good)", cls: "b-pass" },
-  missed: { label: "Missed", color: "var(--critical)", cls: "b-fail" },
+export const SEV_SHADE = { critical: "var(--s1)", high: "var(--s2)", medium: "var(--s3)", low: "var(--s4)" };
+export const SLA = {
+  overdue: { label: "Overdue", shade: "var(--alert)", cls: "b-overdue" },
+  due_soon: { label: "Due soon", shade: "var(--s1)", cls: "b-warn" },
+  on_track: { label: "On track", shade: "var(--s3)", cls: "b-pass" },
+  excepted: { label: "Excepted", shade: "var(--s4)", cls: "b-unknown" },
+  met: { label: "Met", shade: "var(--s3)", cls: "b-pass" },
+  missed: { label: "Missed", shade: "var(--alert)", cls: "b-overdue" },
 };
-const STATUS_LABEL = { pass: "Pass", fail: "Fail", warn: "At risk", unknown: "No data", manual: "Manual" };
-const STATUS_ICON = { pass: "✓", fail: "✕", warn: "!", unknown: "?", manual: "·" };
+const STATUS = { pass: "✓ pass", fail: "✕ fail", warn: "! at risk", unknown: "? no data", manual: "· manual" };
 
-export function Status({ value }) {
-  return (
-    <span className={`badge b-${value}`}>
-      <span aria-hidden="true">{STATUS_ICON[value]}</span>
-      {STATUS_LABEL[value] || value}
-    </span>
-  );
-}
-
-export function Sev({ value }) {
-  return <span className={`badge b-${value}`}>{value}</span>;
-}
-
-export function Sla({ sla }) {
-  if (!sla) return null;
-  const m = SLA_META[sla.state] || { label: sla.state, cls: "b-unknown" };
-  return <span className={`badge ${m.cls}`}>{m.label}</span>;
+export const Status = ({ value }) => <span className={`badge b-${value}`}>{STATUS[value] || value}</span>;
+export const Sev = ({ value }) => <span className={`badge b-${value}`}>{value}</span>;
+export function Due({ sla }) {
+  const m = SLA[sla?.state];
+  return m ? <span className={`badge ${m.cls}`}>{m.label}</span> : null;
 }
 
 export function Stat({ label, value, foot }) {
@@ -42,20 +29,18 @@ export function Stat({ label, value, foot }) {
   );
 }
 
-/** Horizontal part-to-whole bar with a legend (identity is never color-alone). */
-export function SegBar({ parts, label }) {
+// Part-to-whole bar; every segment is also named with its count in the legend.
+export function Parts({ parts, label }) {
   const total = parts.reduce((a, p) => a + p.value, 0);
   return (
     <div>
-      <div className="bar" role="img" aria-label={`${label}: ${parts.map((p) => `${p.label} ${p.value}`).join(", ")}`}>
-        {total === 0 ? null : parts.filter((p) => p.value > 0).map((p) => (
-          <span key={p.label} style={{ width: `${(p.value / total) * 100}%`, background: p.color }} title={`${p.label}: ${p.value} (${Math.round((p.value / total) * 100)}%)`} />
-        ))}
+      <div className="bar-chart" role="img" aria-label={`${label}: ${parts.map((p) => `${p.label} ${p.value}`).join(", ")}`}>
+        {total > 0 && parts.filter((p) => p.value > 0).map((p) => <span key={p.label} style={{ width: `${(p.value / total) * 100}%`, background: p.shade }} title={`${p.label}: ${p.value}`} />)}
       </div>
       <div className="legend">
         {parts.map((p) => (
           <span key={p.label}>
-            <i style={{ background: p.color }} aria-hidden="true" />
+            <i style={{ background: p.shade }} aria-hidden="true" />
             {p.label} <b>{p.value}</b>
           </span>
         ))}
@@ -64,30 +49,13 @@ export function SegBar({ parts, label }) {
   );
 }
 
-export function fmtDate(iso) {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
-}
-export function fmtDateTime(iso) {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-}
-export function ago(iso) {
-  if (!iso) return "never";
-  const s = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  return `${Math.floor(s / 86400)}d ago`;
-}
-
 export function Copy({ text }) {
   const [done, setDone] = useState(false);
   return (
-    <div className="copy-row">
+    <div className="copy">
       <pre className="code">{text}</pre>
       <button
-        className="btn small"
+        className="btn"
         onClick={async () => {
           try {
             await navigator.clipboard.writeText(text);
@@ -98,12 +66,20 @@ export function Copy({ text }) {
           }
         }}
       >
-        {done ? "Copied" : "Copy"}
+        {done ? "copied" : "copy"}
       </button>
     </div>
   );
 }
 
-export function Empty({ children }) {
-  return <div className="empty">{children}</div>;
+export const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "—");
+export const fmtTime = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
+export function ago(iso) {
+  if (!iso) return "never";
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
 }
+export const online = (m) => Date.now() - new Date(m.last_heartbeat_at).getTime() < 24 * 3600000;

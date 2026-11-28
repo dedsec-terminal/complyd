@@ -1,15 +1,16 @@
-// Inventory ingestion and the finding lifecycle.
+// Inventory ingestion and the finding lifecycle (fleet-scoped).
 //
-// Finding identity = machine + project + ecosystem + package name + canonical advisory.
-// The version is deliberately NOT part of the identity: upgrading to another still-
-// vulnerable version keeps the original discovery date (the SLA clock never resets).
-// Findings auto-resolve only after a COMPLETE scan of the same project no longer
-// detects them; failed or partial scans never close findings.
+// * Finding identity = project + ecosystem + package name + canonical advisory. The
+//   version is not part of it, and an existing finding whose advisory IDs overlap is
+//   reused, so neither upgrades-to-another-vulnerable-version nor a newly published
+//   alias resets the original discovery date (the SLA clock).
+// * Findings auto-resolve only after a COMPLETE scan of the same project; agent-side
+//   parse errors or advisory lookup failures make a scan incomplete.
+// * Package lists are not persisted. Only counts and derived findings are stored.
 
 import { createHash } from "node:crypto";
 import { scanPackages, normalizePackageName } from "../core/osv.js";
 import { fetchKev, fetchEpss } from "../core/intel.js";
-import { recordAudit } from "./audit.js";
 
 const HOUR = 3600000;
 const sha = (s) => createHash("sha256").update(s).digest("hex");
@@ -22,7 +23,9 @@ export function findingIdFor(projectId, f) {
   return `f_${sha(`${projectId}:${f.package.ecosystem}:${normalizePackageName(f.package.ecosystem, f.package.name)}:${f.advisory_id}`).slice(0, 20)}`;
 }
 
-export function osvCache(store, snapshot) {
+// Advisory caches are global (public data shared across fleets); the demo snapshot
+// is only consulted for the seeded demo machines.
+export function osvCache(store, snapshot = null) {
   return {
     async getQuery(k) {
       return (await store.getCache(`q:${k}`)) || snapshot?.queries?.[k] || null;
@@ -40,16 +43,16 @@ export function osvCache(store, snapshot) {
 }
 
 /**
- * Ingest one project inventory and reconcile findings.
- * input: { machine, project: { root, name, manifests }, packages, now, cache, actor, fetchImpl }
+ * input: { machine, project: { root, name, manifests }, packages, client_errors, removed,
+ *          now, cache, fetchImpl }
+ * fleet: a fleet-scoped store view (store.forFleet(id)).
  */
-export async function ingestProject(store, input) {
+export async function ingestProject(fleet, input) {
   const now = input.now || new Date().toISOString();
   const { machine } = input;
   const projectId = projectIdFor(machine.id, input.project.root);
-  const prev = await store.getProject(projectId);
-  const packages = input.packages.map((p) => ({ ...p, project_id: projectId, machine_id: machine.id }));
-  const snapshotHash = sha(JSON.stringify(packages.map((p) => `${p.ecosystem}:${p.name}@${p.version}`).sort()));
+  const prev = await fleet.getProject(projectId);
+  const packages = input.packages;
 
   let scan;
   try {
@@ -57,8 +60,6 @@ export async function ingestProject(store, input) {
   } catch (e) {
     scan = { findings: [], errors: [e.message], scanned: 0 };
   }
-  // Errors reported by the agent (e.g. an unparseable lockfile) make the scan incomplete:
-  // an empty package list from a corrupt manifest must never close findings.
   const clientErrors = (input.client_errors || []).map((e) => `agent: ${String(e).slice(0, 200)}`);
   scan.errors = [...clientErrors, ...scan.errors];
   const complete = scan.errors.length === 0;
@@ -67,32 +68,27 @@ export async function ingestProject(store, input) {
     ...(prev || {}),
     id: projectId,
     machine_id: machine.id,
-    name: input.project.name || String(input.project.root).split(/[\\/]/).pop(),
-    root: input.project.root,
-    manifests: input.project.manifests || [],
+    name: input.project.name,
+    manifests: (input.project.manifests || []).slice(0, 20),
     ecosystems: [...new Set(packages.map((p) => p.ecosystem))],
     package_count: packages.length,
-    snapshot_hash: snapshotHash,
+    direct_count: packages.filter((p) => p.direct).length,
     last_inventory_at: now,
     last_scan_at: now,
     last_scan_status: complete ? "complete" : "incomplete",
     last_scan_errors: scan.errors.slice(0, 5),
     removed: Boolean(input.removed),
     demo: Boolean(machine.demo),
-    owner: machine.owner || prev?.owner || null,
   };
-  await store.putProject(project);
-  await store.setPackages(projectId, packages);
+  await fleet.putProject(project);
 
-  const existing = new Map((await store.listFindings({ project_id: projectId })).map((f) => [f.id, f]));
+  const existing = new Map((await fleet.listFindings({ project_id: projectId })).map((f) => [f.id, f]));
   const seen = new Set();
+  const writes = [];
   let opened = 0;
   let reopened = 0;
   let resolved = 0;
-  const actor = input.actor || `agent:${machine.hostname}`;
 
-  // Several installed versions of one package can match the same advisory: they are one
-  // finding (identity excludes version) that lists every affected version.
   const grouped = new Map();
   for (const hit of scan.findings) {
     const key = findingIdFor(projectId, hit);
@@ -100,15 +96,13 @@ export async function ingestProject(store, input) {
     if (!g) grouped.set(key, { ...hit, versions: [hit.package.version] });
     else g.versions.push(hit.package.version);
   }
-
-  // Alias-stable identity: if an advisory gains a preferred alias (e.g. a GHSA is
-  // published for a PYSEC entry), reuse the existing finding whose IDs overlap so the
-  // original discovery date - and the SLA clock - carry over.
   const findExisting = (hit, key) => {
     if (existing.has(key)) return existing.get(key);
     const ids = new Set(hit.ids);
     return [...existing.values()].find(
-      (f) => !seen.has(f.id) && f.package.ecosystem === hit.package.ecosystem &&
+      (f) =>
+        !seen.has(f.id) &&
+        f.package.ecosystem === hit.package.ecosystem &&
         normalizePackageName(f.package.ecosystem, f.package.name) === normalizePackageName(hit.package.ecosystem, hit.package.name) &&
         (f.ids || []).some((x) => ids.has(x)),
     );
@@ -119,65 +113,53 @@ export async function ingestProject(store, input) {
     const prior = findExisting(hit, key);
     const id = prior?.id || key;
     seen.add(id);
+    const { versions, ...rest } = hit;
     const finding = {
       ...(prior || {}),
-      ...hit,
+      ...rest,
       id,
       project_id: projectId,
       machine_id: machine.id,
       package: { ecosystem: pkg.ecosystem, name: pkg.name, version: pkg.version, resolved: pkg.resolved !== false, direct: Boolean(pkg.direct), dev: Boolean(pkg.dev), manifest: pkg.manifest || null },
-      affected_versions: [...new Set(hit.versions)],
+      affected_versions: [...new Set(versions)],
       first_seen: prior?.first_seen || now,
       last_seen: now,
       demo: Boolean(machine.demo),
     };
-    delete finding.versions;
     if (!prior) {
       finding.status = "open";
       opened += 1;
-      await recordAudit(store, { at: now, actor, action: "finding.opened", target: id, detail: { advisory: hit.display_id, package: `${pkg.name}@${pkg.version}`, severity: hit.severity } });
     } else if (prior.status === "resolved") {
       finding.status = "open";
       delete finding.resolved_at;
       delete finding.resolution;
       delete finding.closure_evidence;
-      // An exception approved for the earlier occurrence does not carry over.
-      if (finding.exception) finding.previous_exception = finding.exception;
+      if (finding.exception) finding.previous_exception = finding.exception; // never carries over
       delete finding.exception;
       reopened += 1;
-      await recordAudit(store, { at: now, actor, action: "finding.reopened", target: id, detail: { advisory: hit.display_id, original_discovery: prior.first_seen } });
     }
-    await store.putFinding(finding);
+    writes.push(finding);
   }
 
   if (complete) {
     for (const [id, f] of existing) {
       if (seen.has(id) || f.status === "resolved") continue;
       const current = packages.find((p) => p.ecosystem === f.package.ecosystem && normalizePackageName(p.ecosystem, p.name) === normalizePackageName(f.package.ecosystem, f.package.name));
-      const closed = {
+      writes.push({
         ...f,
         status: "resolved",
         resolved_at: now,
         resolution: input.removed ? "project removed from monitored folders" : current ? `upgraded to ${current.version}` : "package removed",
-        closure_evidence: { scan_at: now, snapshot_hash: snapshotHash, scan_status: "complete" },
-      };
-      await store.putFinding(closed);
+        closure_evidence: { scan_at: now, scan_status: "complete", packages_scanned: packages.length },
+      });
       resolved += 1;
-      await recordAudit(store, { at: now, actor: "system:scanner", action: "finding.resolved", target: id, detail: { advisory: f.display_id, resolution: closed.resolution, snapshot_hash: snapshotHash.slice(0, 16) } });
     }
   }
-
-  await recordAudit(store, {
-    at: now,
-    actor,
-    action: complete ? "scan.completed" : "scan.incomplete",
-    target: projectId,
-    detail: { project: project.name, packages: packages.length, opened, reopened, resolved, errors: scan.errors.length },
-  });
-  return { project_id: projectId, status: project.last_scan_status, packages: packages.length, findings: scan.findings.length, opened, reopened, resolved };
+  await fleet.putFindings(writes);
+  return { project_id: projectId, status: project.last_scan_status, packages: packages.length, findings: grouped.size, opened, reopened, resolved, errors: scan.errors.slice(0, 3) };
 }
 
-/** KEV + EPSS, cached in the store for 12h. Falls back to the bundled snapshot. */
+/** KEV + EPSS, cached globally for 12h. Falls back to the bundled snapshot. */
 export async function loadIntel(store, snapshot, cves, { live = true } = {}) {
   let kev = (await store.getCache("intel:kev")) || null;
   let meta = (await store.getCache("intel:kev_meta")) || null;
@@ -189,18 +171,18 @@ export async function loadIntel(store, snapshot, cves, { live = true } = {}) {
       await store.setCache("intel:kev", kev, 12 * HOUR);
       await store.setCache("intel:kev_meta", meta, 12 * HOUR);
     } catch {
-      /* fall through to snapshot */
+      /* fall back to snapshot */
     }
   }
   if (!kev) {
     kev = snapshot?.kev || {};
-    meta = snapshot?.kev_meta ? { ...snapshot.kev_meta, fetched_at: snapshot.generated_at, source: "build snapshot" } : null;
+    meta = snapshot?.kev_meta ? { ...snapshot.kev_meta, fetched_at: snapshot.generated_at, source: "deploy-time snapshot" } : null;
   }
-  let epss = { ...(snapshot?.epss || {}), ...((await store.getCache("intel:epss")) || {}) };
+  const epss = { ...(snapshot?.epss || {}), ...((await store.getCache("intel:epss")) || {}) };
   const missing = cves.filter((c) => !epss[c]);
   if (missing.length && live) {
     try {
-      Object.assign(epss, await fetchEpss(missing));
+      Object.assign(epss, await fetchEpss(missing.slice(0, 200)));
       await store.setCache("intel:epss", epss, 12 * HOUR);
     } catch {
       /* EPSS is optional */

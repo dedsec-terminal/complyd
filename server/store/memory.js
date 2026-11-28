@@ -1,72 +1,83 @@
-// In-memory store. Used for local development and for the read-only public demo.
-// Not durable and not shared between serverless instances, so the server refuses
-// agent writes on Vercel unless MongoDB is configured.
+// In-memory store for local development and tests. Same interface as postgres.js.
+// Every tenant record lives under a fleet; `forFleet(id)` returns a view that can
+// only touch that fleet's records, so cross-tenant access is structurally impossible.
+
+const clone = (x) => (x === undefined || x === null ? x : structuredClone(x));
 
 export function createMemoryStore() {
-  const machines = new Map();
-  const projects = new Map();
-  const packages = new Map(); // projectId -> []
-  const findings = new Map();
-  const audit = [];
-  const meta = new Map();
-  const cache = new Map();
+  const fleets = new Map(); // id -> fleet
+  const data = new Map(); // fleetId -> { machines, projects, findings }
+  const kv = new Map(); // key -> { value, expires }
 
-  const clone = (x) => (x === undefined || x === null ? x : structuredClone(x));
+  const bucket = (fleetId) => {
+    if (!data.has(fleetId)) data.set(fleetId, { machines: new Map(), projects: new Map(), findings: new Map() });
+    return data.get(fleetId);
+  };
 
   return {
     kind: "memory",
     durable: false,
     async init() {},
 
-    async getMachine(id) { return clone(machines.get(id)); },
-    async findMachineByTokenHash(hash) { return clone([...machines.values()].find((m) => m.token_hash === hash)); },
-    async listMachines() { return [...machines.values()].map(clone); },
-    async putMachine(m) { machines.set(m.id, clone(m)); },
-    async deleteMachine(id) {
-      machines.delete(id);
-      for (const [pid, p] of projects) if (p.machine_id === id) { projects.delete(pid); packages.delete(pid); }
-      for (const [fid, f] of findings) if (f.machine_id === id) findings.delete(fid);
+    // ---- fleets ----
+    async createFleet(f) {
+      if ([...fleets.values()].some((x) => x.slug === f.slug)) throw new Error("slug taken");
+      fleets.set(f.id, clone(f));
+    },
+    async getFleet(id) { return clone(fleets.get(id)); },
+    async getFleetBySlug(slug) { return clone([...fleets.values()].find((f) => f.slug === slug)); },
+    async updateFleet(f) { fleets.set(f.id, clone(f)); },
+    async deleteFleet(id) { fleets.delete(id); data.delete(id); },
+    async countFleets() { return fleets.size; },
+    async staleFleets(beforeIso) { return [...fleets.values()].filter((f) => !f.permanent && f.last_active < beforeIso).map((f) => f.id); },
+
+    // Machine tokens are globally unique; the lookup returns the owning fleet.
+    async findMachineByTokenHash(hash) {
+      for (const [fleetId, b] of data) for (const m of b.machines.values()) if (m.token_hash === hash) return { fleetId, machine: clone(m) };
+      return null;
     },
 
-    async listProjects(filter = {}) {
-      return [...projects.values()].filter((p) => !filter.machine_id || p.machine_id === filter.machine_id).map(clone);
+    forFleet(fleetId) {
+      const b = bucket(fleetId);
+      return {
+        fleetId,
+        async getMachine(id) { return clone(b.machines.get(id)); },
+        async listMachines() { return [...b.machines.values()].map(clone); },
+        async putMachine(m) { b.machines.set(m.id, clone({ ...m, fleet_id: fleetId })); },
+        async deleteMachine(id) {
+          b.machines.delete(id);
+          for (const [pid, p] of b.projects) if (p.machine_id === id) b.projects.delete(pid);
+          for (const [fid, f] of b.findings) if (f.machine_id === id) b.findings.delete(fid);
+        },
+        async getProject(id) { return clone(b.projects.get(id)); },
+        async listProjects() { return [...b.projects.values()].map(clone); },
+        async putProject(p) { b.projects.set(p.id, clone({ ...p, fleet_id: fleetId })); },
+        async getFinding(id) { return clone(b.findings.get(id)); },
+        async listFindings(filter = {}) {
+          return [...b.findings.values()].filter((f) => !filter.project_id || f.project_id === filter.project_id).map(clone);
+        },
+        async putFindings(list) { for (const f of list) b.findings.set(f.id, clone({ ...f, fleet_id: fleetId })); },
+      };
     },
-    async getProject(id) { return clone(projects.get(id)); },
-    async putProject(p) { projects.set(p.id, clone(p)); },
 
-    async setPackages(projectId, list) { packages.set(projectId, clone(list)); },
-    async listPackages(filter = {}) {
-      const ids = filter.project_id ? [filter.project_id] : [...packages.keys()];
-      return ids.flatMap((id) => (packages.get(id) || []).map(clone));
-    },
-
-    async listFindings(filter = {}) {
-      return [...findings.values()]
-        .filter((f) => (!filter.project_id || f.project_id === filter.project_id) && (!filter.machine_id || f.machine_id === filter.machine_id))
-        .map(clone);
-    },
-    async getFinding(id) { return clone(findings.get(id)); },
-    async putFinding(f) { findings.set(f.id, clone(f)); },
-
-    async auditHead() { return clone(audit[audit.length - 1]) || null; },
-    // `build(head)` returns the next entry; called synchronously so ordering is linear.
-    async appendAudit(build) {
-      const entry = build(audit[audit.length - 1] || null);
-      audit.push(clone(entry));
-      return entry;
-    },
-    async listAudit({ limit = 500 } = {}) { return audit.slice(-limit).reverse().map(clone); },
-    async allAudit() { return audit.map(clone); },
-
-    async getMeta(k) { return clone(meta.get(k)); },
-    async setMeta(k, v) { meta.set(k, clone(v)); },
-
+    // ---- global kv: advisory caches, rate-limit counters, flags ----
     async getCache(k) {
-      const hit = cache.get(k);
+      const hit = kv.get(k);
       if (!hit) return null;
-      if (hit.expires < Date.now()) { cache.delete(k); return null; }
-      return hit.value;
+      if (hit.expires && hit.expires < Date.now()) { kv.delete(k); return null; }
+      return clone(hit.value);
     },
-    async setCache(k, value, ttlMs) { cache.set(k, { value, expires: Date.now() + ttlMs }); },
+    async setCache(k, value, ttlMs) { kv.set(k, { value: clone(value), expires: ttlMs ? Date.now() + ttlMs : null }); },
+    // Atomically increment a fixed-window counter; returns the new count.
+    async hit(key, windowMs) {
+      const now = Date.now();
+      const cur = kv.get(key);
+      if (!cur || (cur.expires && cur.expires < now)) {
+        kv.set(key, { value: 1, expires: now + windowMs });
+        return 1;
+      }
+      cur.value += 1;
+      return cur.value;
+    },
   };
 }
