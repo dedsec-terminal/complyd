@@ -49,7 +49,7 @@ complyd scan .         offline scan + policy gate for CI (no upload)`}</pre>
           </div>
         </div>
       )}
-      {!isAdmin && !community && (
+      {!isAdmin && (
         <div className="card">
           <h2>Are you the admin?</h2>
           <p className="hint">Paste your fleet admin key to manage this fleet from this browser.</p>
